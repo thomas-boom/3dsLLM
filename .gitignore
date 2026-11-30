@@ -31,3 +31,4 @@ compile_commands.json
 # Host test binaries
 /tests/test_llm
 /tests/test_config
+TODO.md

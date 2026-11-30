@@ -2,11 +2,11 @@
 
 [![New 3DS][platform-badge]](#requirements) [![Build][build-badge]](#build) [![Controls][controls-badge]](#buttons) [![MIT][license-badge]](#license)
 
-Chat with an OpenAI-compatible LLM server on your LAN from a **New Nintendo 3DS**. 3dsLLM has been tested in Azahar; a New 3DS is still needed for hardware validation.
+Chat with an OpenAI-compatible LLM server on your LAN from a **New Nintendo 3DS**. Tested in Azahar and on a physical 3DS.
 
 ![3dsLLM running in Azahar](assets/app-screenshot.png)
 
-- **Two builds:** a New 3DS CIA using 124 MB application memory, and a `.3dsx` build for Homebrew Launcher and emulator testing.
+- **Two builds:** a New 3DS CIA using 124 MB application memory, and a `.3dsx` build that can be launched through the Homebrew Launcher or an emulator.
 - **Top screen:** user and assistant messages in a scrollable conversation window. Press **L** for older text and **R** for newer text. The 3D slider controls the stereo effect. Uses the regular blocky 3DS font.
 - **Bottom screen:** tap the large compose area to write; use **Send**, **Clear**, **Stop**, **Model**, and **History**. **New Chat** and the settings cog are beside the compose title. The full interface supports touch.
 - **Settings:** enter the server IP and port in one field, discover models from `/v1/models`, and select a model. Settings also include API key, system prompt, streaming, HTTPS, token limit, temperature, history, and About.
@@ -41,7 +41,7 @@ The history screen keeps up to five conversations for the current session. Tap a
 
 ## Requirements
 
-- **Hardware:** New 3DS / New 2DS for the 124 MB CIA build. The `.3dsx` build is available for Homebrew Launcher and emulator testing.
+- **Hardware:** New 3DS / New 2DS for the 124 MB CIA build. The `.3dsx` build can be launched through the Homebrew Launcher or an emulator.
 - **Network:** 3DS Wi-Fi is 2.4 GHz only. The 3DS and the LLM server must be on the same LAN.
 - **Server:** Ollama, LM Studio, vLLM, or another server exposing the OpenAI-compatible chat API over plain HTTP.
 - **Toolchain:** devkitPro with `devkitARM`, `libctru`, `citro2d`/`citro3d`.
@@ -60,7 +60,7 @@ Build with the built-in 3DS system font:
 ```bash
 make           # builds CIA (default)
 make cia       # build 3dsLLM.cia (New 3DS, 124 MB mode)
-make 3dsx      # build 3dsLLM.3dsx for testing
+make 3dsx      # build 3dsLLM.3dsx for Homebrew Launcher
 make dist      # copies CIA to dist/
 make test      # host-side tests (no devkitPro required)
 make clean     # remove build artifacts
@@ -80,7 +80,7 @@ The CIA declares `SystemModeExt: 124MB`, `CpuSpeed: 804MHz`, and L2 cache in `re
 
 **CIA (New 3DS only):** copy `3dsLLM.cia` to the SD card, install it with FBI, then launch it from the HOME menu. The CIA requests the standard 124 MB New 3DS application-memory mode.
 
-The CIA is built for New 3DS / New 2DS with 124 MB application memory. The `.3dsx` target is provided for easier testing; it does not select a memory mode.
+The CIA is built for New 3DS / New 2DS with 124 MB application memory. Launch the `.3dsx` from the Homebrew Launcher; it does not select a memory mode.
 
 On first launch the app creates its config directory and default settings. Tap the cog beside **New Chat** to open Settings, then select **Server IP:port**. Enter the LAN address and port together, for example `192.168.1.20:1234`. Enter only the address and port; do not include `http://`, `/v1`, or the chat path. The app validates the address, then requests `/v1/models` so you can select a discovered model or enter one manually.
 
@@ -141,12 +141,12 @@ Chat is appended to `sdmc:/3ds/3dsLLM/chat.log`. Conversation history snapshots 
 
 ## Status & limitations
 
-- **CIA target:** New 3DS / New 2DS only. The `.3dsx` build is for testing.
+- **CIA target:** New 3DS / New 2DS only. The `.3dsx` build runs through the Homebrew Launcher and does not select an extended memory mode.
 - Streaming servers are supported, but streamed content is buffered and shown when the response completes; it is not rendered token-by-token.
 - Chat and model discovery run on a worker while the UI polls input. <kbd>B</kbd> or the on-screen Stop button cancels the active request.
 - HTTPS toggle exists but certificate/TLS behavior on 3DS is limited; prefer trusted LAN HTTP.
 - History holds at most five snapshots in memory and resets when the app closes. The current conversation is checkpointed to SD periodically and on sleep/power events.
-- The `.3dsx` build has been launched in Azahar. Physical New 3DS and live-server testing are still needed.
+- Tested in Azahar and on a physical 3DS. Server compatibility and behavior can still vary by model and configuration.
 
 ## Troubleshooting
 
