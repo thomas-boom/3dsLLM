@@ -48,6 +48,68 @@ static void do_cycle_provider(AppState *app) {
     app_set_status(app, "provider: %s", provider_name(app->config.provider));
 }
 
+static void settings_edit(AppState *app) {
+    switch (app->settings_index) {
+        case 0:
+            do_cycle_provider(app);
+            break;
+        case 1:
+            do_edit_host(app);
+            break;
+        case 2: {
+            int port = app->config.port;
+            if (ui_prompt_int("Port (1-65535)", port, 1, 65535, &port)) {
+                app->config.port = (uint16_t)port;
+                config_save(app);
+                app_set_status(app, "port updated");
+            }
+            break;
+        }
+        case 3:
+            do_edit_model(app);
+            break;
+        case 4: {
+            char tmp[MAX_API_KEY_LEN];
+            snprintf(tmp, sizeof(tmp), "%s", app->config.api_key);
+            if (ui_prompt_text("API key (optional)", tmp, tmp, sizeof(tmp))) {
+                snprintf(app->config.api_key, sizeof(app->config.api_key), "%s", tmp);
+                config_save(app);
+                app_set_status(app, "api key updated");
+            }
+            break;
+        }
+        case 5:
+            app->config.stream = !app->config.stream;
+            config_save(app);
+            app_set_status(app, "stream: %s", app->config.stream ? "on" : "off");
+            break;
+        case 6: {
+            int v = app->config.max_tokens;
+            if (ui_prompt_int("Max tokens (16-2048)", v, 16, 2048, &v)) {
+                app->config.max_tokens = v;
+                config_save(app);
+                app_set_status(app, "max tokens updated");
+            }
+            break;
+        }
+        case 7: {
+            float t = app->config.temperature;
+            if (ui_prompt_float("Temperature (0.0-2.0)", t, 0.0f, 2.0f, &t)) {
+                app->config.temperature = t;
+                config_save(app);
+                app_set_status(app, "temperature updated");
+            }
+            break;
+        }
+        case 8:
+            app->settings_open = false;
+            app_set_status(app, "settings closed");
+            break;
+        default:
+            break;
+    }
+}
+
 int main(int argc, char *argv[]) {
     (void)argc; (void)argv;
     AppState app;
@@ -75,6 +137,24 @@ int main(int argc, char *argv[]) {
 
         if (kDown & KEY_START) break;
 
+        if (app.settings_open) {
+            if (kDown & KEY_DOWN) {
+                app.settings_index = (app.settings_index + 1) % SETTINGS_ITEM_COUNT;
+                app.needs_redraw = true;
+            }
+            if (kDown & KEY_UP) {
+                app.settings_index = (app.settings_index + SETTINGS_ITEM_COUNT - 1) % SETTINGS_ITEM_COUNT;
+                app.needs_redraw = true;
+            }
+            if (kDown & KEY_A) settings_edit(&app);
+            if (kDown & KEY_B || kDown & KEY_SELECT) {
+                app.settings_open = false;
+                app_set_status(&app, "settings closed");
+            }
+            ui_draw(&ui, &app);
+            continue;
+        }
+
         if (kDown & KEY_A) {
             char out[MAX_DRAFT_LEN];
             out[0] = '\0';
@@ -85,9 +165,7 @@ int main(int argc, char *argv[]) {
             }
         }
 
-        if (kDown & KEY_Y) {
-            do_send(&app);
-        }
+        if (kDown & KEY_Y) do_send(&app);
 
         if (kDown & KEY_X) {
             app.draft[0] = '\0';
@@ -100,16 +178,13 @@ int main(int argc, char *argv[]) {
             app_set_status(&app, "cancelled");
         }
 
-        if (kDown & KEY_L) {
-            do_edit_model(&app);
-        }
-
-        if (kDown & KEY_R) {
-            do_edit_host(&app);
-        }
+        if (kDown & KEY_L) do_edit_model(&app);
+        if (kDown & KEY_R) do_edit_host(&app);
 
         if (kDown & KEY_SELECT) {
-            do_cycle_provider(&app);
+            app.settings_open = true;
+            app.settings_index = 0;
+            app_set_status(&app, "settings");
         }
 
         ui_draw(&ui, &app);

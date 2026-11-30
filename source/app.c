@@ -29,9 +29,15 @@ void app_state_init(AppState *state) {
     snprintf(state->config.host, sizeof(state->config.host), "192.168.1.50");
     state->config.port = provider_default_port(PROVIDER_OLLAMA);
     snprintf(state->config.model, sizeof(state->config.model), "llama3.2:latest");
+    snprintf(state->loaded_model, sizeof(state->loaded_model), "unknown");
     state->config.stream = false;
     state->config.max_tokens = 256;
     state->config.temperature = 0.7f;
+    state->settings_open = false;
+    state->settings_index = 0;
+    state->history_open = false;
+    state->history_index = 0;
+    state->history_count = 0;
     state->message_count = 0;
     snprintf(state->status_line, sizeof(state->status_line), "init");
     state->needs_redraw = true;
@@ -73,4 +79,34 @@ void app_append_to_last(AppState *state, const char *text) {
     size_t cur = strnlen(m->text, MAX_MESSAGE_LEN - 1);
     strncat(m->text, text, MAX_MESSAGE_LEN - 1 - cur);
     state->needs_redraw = true;
+}
+
+void app_history_save_current(AppState *state) {
+    if (state->message_count == 0) return;
+    if (state->history_count < HISTORY_COUNT) {
+        memmove(&state->history[1], &state->history[0], sizeof(ConversationSnapshot) * state->history_count);
+        state->history_count++;
+    } else {
+        memmove(&state->history[1], &state->history[0], sizeof(ConversationSnapshot) * (HISTORY_COUNT - 1));
+    }
+    ConversationSnapshot *snap = &state->history[0];
+    memset(snap, 0, sizeof(*snap));
+    snap->message_count = state->message_count;
+    memcpy(snap->messages, state->messages, sizeof(ChatMessage) * state->message_count);
+    const char *title = "Conversation";
+    for (size_t i = 0; i < state->message_count; i++) {
+        if (state->messages[i].role == ROLE_USER) { title = state->messages[i].text; break; }
+    }
+    snprintf(snap->title, sizeof(snap->title), "%.60s", title);
+}
+
+void app_history_load(AppState *state, size_t index) {
+    if (index >= state->history_count) return;
+    ConversationSnapshot *snap = &state->history[index];
+    memset(state->messages, 0, sizeof(state->messages));
+    memcpy(state->messages, snap->messages, sizeof(ChatMessage) * snap->message_count);
+    state->message_count = snap->message_count;
+    state->history_open = false;
+    state->needs_redraw = true;
+    app_set_status(state, "loaded history %u", (unsigned)(index + 1));
 }

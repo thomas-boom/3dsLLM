@@ -14,3 +14,5 @@ bool ui_init(Ui *ui);
 void ui_exit(Ui *ui);
 void ui_draw(Ui *ui, const AppState *app);
 bool ui_prompt_text(const char *hint, const char *initial, char *out, size_t out_len);
+bool ui_prompt_int(const char *hint, int initial, int min_val, int max_val, int *out);
+bool ui_prompt_float(const char *hint, float initial, float min_val, float max_val, float *out);

@@ -20,6 +20,8 @@
 #define MAX_URL_LEN 256
 #define MAX_RESPONSE_LEN 8192
 #define MAX_SSE_LINE_LEN 2048
+#define SETTINGS_ITEM_COUNT 9
+#define HISTORY_COUNT 5
 
 typedef enum {
     PROVIDER_OLLAMA = 0,
@@ -53,15 +55,28 @@ typedef struct {
 } ChatMessage;
 
 typedef struct {
+    char title[64];
+    ChatMessage messages[MAX_MESSAGES];
+    size_t message_count;
+} ConversationSnapshot;
+
+typedef struct {
     AppConfig config;
     ChatMessage messages[MAX_MESSAGES];
     size_t message_count;
+    ConversationSnapshot history[HISTORY_COUNT];
+    size_t history_count;
     char draft[MAX_DRAFT_LEN];
     char status_line[160];
     char error_line[160];
+    char loaded_model[MAX_MODEL_LEN];
     bool streaming;
     bool cancel_requested;
     bool needs_redraw;
+    bool settings_open;
+    int settings_index;
+    bool history_open;
+    int history_index;
     float tokens_per_sec;
     size_t total_tokens;
 } AppState;
@@ -73,3 +88,5 @@ void app_set_status(AppState *state, const char *fmt, ...);
 void app_set_error(AppState *state, const char *fmt, ...);
 void app_push_message(AppState *state, ChatRole role, const char *text);
 void app_append_to_last(AppState *state, const char *text);
+void app_history_save_current(AppState *state);
+void app_history_load(AppState *state, size_t index);

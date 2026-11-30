@@ -213,19 +213,18 @@ bool net_fetch_models(AppState *app, char out_models[][MAX_MODEL_LEN], size_t ma
     return *out_count > 0;
 }
 
-static void extract_content_simple(const char *json, char *out, size_t out_len) {
-    // Very simple extraction for non-streaming response:
-    // look for "content":" ... "
-    const char *needle = "\"content\"";
+static void extract_json_string_field(const char *json, const char *field, char *out, size_t out_len) {
+    out[0] = '\0';
+    char needle[64];
+    snprintf(needle, sizeof(needle), "\"%s\"", field);
     const char *p = strstr(json, needle);
-    if (!p) { out[0] = '\0'; return; }
+    if (!p) return;
     p = strchr(p, ':');
-    if (!p) { out[0] = '\0'; return; }
+    if (!p) return;
     p++;
-    while (*p == ' ' || *p == '\t' || *p == '"') {
-        if (*p == '"') { p++; break; }
-        p++;
-    }
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p != '"') return;
+    p++;
     size_t j = 0;
     for (; *p && j + 1 < out_len; p++) {
         if (*p == '\\' && *(p + 1)) {
@@ -241,6 +240,19 @@ static void extract_content_simple(const char *json, char *out, size_t out_len) 
         }
     }
     out[j] = '\0';
+}
+
+static void extract_content_simple(const char *json, char *out, size_t out_len) {
+    // Prefer choices[0].message.content / delta.content by scanning for content fields; last one wins for simple cases.
+    out[0] = '\0';
+    const char *needle = "\"content\"";
+    const char *p = json;
+    while ((p = strstr(p, needle)) != NULL) {
+        char tmp[MAX_MESSAGE_LEN];
+        extract_json_string_field(p, "content", tmp, sizeof(tmp));
+        if (tmp[0]) snprintf(out, out_len, "%s", tmp);
+        p += strlen(needle);
+    }
 }
 
 bool net_chat_completion(AppState *app) {
@@ -265,6 +277,10 @@ bool net_chat_completion(AppState *app) {
 
     char content[MAX_MESSAGE_LEN];
     extract_content_simple(g_http_buf, content, sizeof(content));
+    char model[MAX_MODEL_LEN];
+    extract_json_string_field(g_http_buf, "model", model, sizeof(model));
+    if (model[0]) snprintf(app->loaded_model, sizeof(app->loaded_model), "%s", model);
+
     if (content[0] == '\0') {
         snprintf(content, sizeof(content), "(no content parsed)\n%.120s", g_http_buf);
     }

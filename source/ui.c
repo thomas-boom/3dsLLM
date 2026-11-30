@@ -88,10 +88,11 @@ static void draw_top(Ui *ui, const AppState *app) {
     C2D_SceneBegin(ui->top);
 
     draw_text(ui, 8, 6, 0.55f, COLOR_TEXT, "3dsLLM");
-    char meta[160];
-    snprintf(meta, sizeof(meta), "%s@%s:%u  %s", provider_name(app->config.provider),
-             app->config.host, (unsigned)app->config.port, app->config.model);
-    draw_text(ui, 78, 8, 0.38f, COLOR_MUTED, meta);
+    char meta[180];
+    const char *loaded = app->loaded_model[0] ? app->loaded_model : "unknown";
+    snprintf(meta, sizeof(meta), "%s@%s:%u  cfg:%s  srv:%s", provider_name(app->config.provider),
+             app->config.host, (unsigned)app->config.port, app->config.model, loaded);
+    draw_text(ui, 78, 8, 0.34f, COLOR_MUTED, meta);
     const char *net = app->streaming ? "* streaming" : "* ready";
     draw_text(ui, 340, 8, 0.38f, app->streaming ? COLOR_TEXT : COLOR_MUTED, net);
     C2D_DrawRectSolid(0, 22, 0, 400, 1, COLOR_BORDER);
@@ -121,11 +122,86 @@ static void draw_top(Ui *ui, const AppState *app) {
     }
 }
 
+static const char *setting_label(int idx) {
+    switch (idx) {
+        case 0: return "Provider";
+        case 1: return "Host";
+        case 2: return "Port";
+        case 3: return "Model";
+        case 4: return "API key";
+        case 5: return "Stream";
+        case 6: return "Max tokens";
+        case 7: return "Temperature";
+        case 8: return "Back";
+        default: return "?";
+    }
+}
+
+static void setting_value(const AppState *app, int idx, char *out, size_t out_len) {
+    switch (idx) {
+        case 0: snprintf(out, out_len, "%s", provider_name(app->config.provider)); break;
+        case 1: snprintf(out, out_len, "%s", app->config.host); break;
+        case 2: snprintf(out, out_len, "%u", (unsigned)app->config.port); break;
+        case 3: snprintf(out, out_len, "%s", app->config.model); break;
+        case 4: snprintf(out, out_len, "%s", app->config.api_key[0] ? "(set)" : "(none)"); break;
+        case 5: snprintf(out, out_len, "%s", app->config.stream ? "on" : "off"); break;
+        case 6: snprintf(out, out_len, "%d", app->config.max_tokens); break;
+        case 7: snprintf(out, out_len, "%.2f", app->config.temperature); break;
+        case 8: snprintf(out, out_len, "return to chat"); break;
+        default: out[0] = '\0'; break;
+    }
+}
+
 static void draw_bottom(Ui *ui, const AppState *app) {
     C2D_TargetClear(ui->bottom, COLOR_BG);
     C2D_SceneBegin(ui->bottom);
 
+    if (app->settings_open) {
+        draw_text(ui, 8, 6, 0.45f, COLOR_TEXT, "SETTINGS");
+        draw_text(ui, 88, 8, 0.34f, COLOR_MUTED, "[A] edit  [B] back");
+        C2D_DrawRectSolid(0, 20, 0, 320, 1, COLOR_BORDER);
+
+        for (int i = 0; i < SETTINGS_ITEM_COUNT; i++) {
+            float y = 28.0f + i * 20.0f;
+            bool sel = (i == app->settings_index);
+            if (sel) C2D_DrawRectSolid(6, y - 2, 0, 308, 18, COLOR_PANEL);
+            draw_text(ui, 10, y, 0.36f, sel ? COLOR_TEXT : COLOR_MUTED, setting_label(i));
+            char val[160];
+            setting_value(app, i, val, sizeof(val));
+            draw_text(ui, 110, y, 0.34f, sel ? COLOR_ACCENT : COLOR_DIM, val);
+        }
+
+        C2D_DrawRectSolid(0, 224, 0, 320, 16, COLOR_BG2);
+        draw_text(ui, 8, 227, 0.33f, COLOR_DIM, "D-Pad select | A edit | B/SELECT close");
+        return;
+    }
+
+    if (app->history_open) {
+        draw_text(ui, 8, 6, 0.45f, COLOR_TEXT, "HISTORY");
+        draw_text(ui, 88, 8, 0.34f, COLOR_MUTED, "[A] load  [B] back");
+        C2D_DrawRectSolid(0, 20, 0, 320, 1, COLOR_BORDER);
+        if (app->history_count == 0) {
+            draw_text(ui, 10, 36, 0.38f, COLOR_DIM, "No saved conversations yet.");
+        } else {
+            for (size_t i = 0; i < app->history_count && i < HISTORY_COUNT; i++) {
+                float y = 30.0f + i * 34.0f;
+                bool sel = ((int)i == app->history_index);
+                if (sel) C2D_DrawRectSolid(6, y - 2, 0, 308, 30, COLOR_PANEL);
+                char line[80];
+                snprintf(line, sizeof(line), "%u. %s", (unsigned)i + 1, app->history[i].title);
+                draw_text(ui, 10, y, 0.36f, sel ? COLOR_TEXT : COLOR_MUTED, line);
+                char meta[64];
+                snprintf(meta, sizeof(meta), "%u msgs", (unsigned)app->history[i].message_count);
+                draw_text(ui, 12, y + 13, 0.30f, COLOR_DIM, meta);
+            }
+        }
+        C2D_DrawRectSolid(0, 224, 0, 320, 16, COLOR_BG2);
+        draw_text(ui, 8, 227, 0.33f, COLOR_DIM, "D-Pad select | A load | B/START close");
+        return;
+    }
+
     draw_text(ui, 8, 6, 0.45f, COLOR_TEXT, "COMPOSE");
+    draw_text(ui, 250, 8, 0.34f, COLOR_MUTED, "[*]"); // cog-like marker
     C2D_DrawRectSolid(0, 20, 0, 320, 1, COLOR_BORDER);
 
     // Draft box
@@ -150,7 +226,8 @@ static void draw_bottom(Ui *ui, const AppState *app) {
 
     C2D_DrawRectSolid(8,   by + 32, 0, 72, 26, COLOR_PANEL); draw_text(ui, 14,  by + 38, 0.36f, COLOR_DIM, "[L] Model");
     C2D_DrawRectSolid(86,  by + 32, 0, 72, 26, COLOR_PANEL); draw_text(ui, 92,  by + 38, 0.36f, COLOR_DIM, "[R] Host");
-    C2D_DrawRectSolid(164, by + 32, 0, 148, 26, COLOR_PANEL); draw_text(ui, 170, by + 38, 0.36f, COLOR_DIM, "[SELECT] Settings");
+    C2D_DrawRectSolid(164, by + 32, 0, 72, 26, COLOR_PANEL); draw_text(ui, 170, by + 38, 0.36f, COLOR_DIM, "[SEL] Set");
+    C2D_DrawRectSolid(242, by + 32, 0, 70, 26, COLOR_PANEL); draw_text(ui, 248, by + 38, 0.36f, COLOR_DIM, "[STR] Hist");
 
     // Status footer
     char footer[160];
@@ -181,4 +258,26 @@ bool ui_prompt_text(const char *hint, const char *initial, char *out, size_t out
 
     SwkbdButton button = swkbdInputText(&swkbd, out, out_len);
     return button == SWKBD_BUTTON_RIGHT || button == SWKBD_BUTTON_CONFIRM;
+}
+
+bool ui_prompt_int(const char *hint, int initial, int min_val, int max_val, int *out) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%d", initial);
+    if (!ui_prompt_text(hint, buf, buf, sizeof(buf))) return false;
+    int val = atoi(buf);
+    if (val < min_val) val = min_val;
+    if (val > max_val) val = max_val;
+    *out = val;
+    return true;
+}
+
+bool ui_prompt_float(const char *hint, float initial, float min_val, float max_val, float *out) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%.2f", initial);
+    if (!ui_prompt_text(hint, buf, buf, sizeof(buf))) return false;
+    float val = (float)atof(buf);
+    if (val < min_val) val = min_val;
+    if (val > max_val) val = max_val;
+    *out = val;
+    return true;
 }
