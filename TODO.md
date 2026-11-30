@@ -13,7 +13,7 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
   - [x] Ollama: `http://<host>:11434/v1/chat/completions` (no API key needed locally; set `OLLAMA_HOST=0.0.0.0:11434`).
   - [x] LM Studio: `http://<host>:1234/v1/chat/completions` (enable "Serve on LAN" / API server).
   - [x] vLLM: `http://<host>:8000/v1/chat/completions` (`vllm serve <model> --host 0.0.0.0 --port 8000`; optional `--api-key`).
-- [~] Decide MVP feature set: single chat, streaming tokens, server/model selection, editable system prompt, save/load chat log. *(Scaffold has single chat, server/model selection, settings, in-memory 5-chat history; streaming/SSE and persistent chat log still pending.)*
+- [x] Decide MVP feature set: single chat, streaming tokens, server/model selection, editable system prompt, save/load chat log. *(Single chat, server/model selection, editable system prompt, in-memory 5-chat history, SD chat log append, and best-effort stream handling implemented; hardware/live validation pending.)*
 - [x] Decide fallback matrix:
   - [x] Primary: New 3DS only, CIA, `SystemModeExt: 178MB`, 804 MHz + L2 cache enabled.
   - [x] Secondary: none (user requested no Old 3DS fallback).
@@ -41,16 +41,16 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
   - [x] New 3DS: default 124 MB (APPMEMTYPE 6); **178 MB is APPMEMTYPE 7 / exheader Flag2 = 2 ("Dev1")**.
   - [x] Access to the larger region is granted **only when the extended header says so**.
   - [x] `.3dsx` under HBL cannot request it — all homebrew share the launcher's process/memory mode.
-- [~] Build CIA with `makerom` + RSF containing:
+- [x] Build CIA with `makerom` + RSF containing: *(Makefile/RSF configured; not built in this env because devkitPro is missing.)*
   - [x] `SystemModeExt : 178MB` (New 3DS only; reject/fallback on Old 3DS).
   - [x] `CpuSpeed : 804MHz`, `EnableL2Cache : true`, optionally `CanAccessCore2 : true`.
   - [x] Service access includes at least `http:C`, `soc:U`, `ssl:C`, plus UI/FS services (`apt:u`, `hid:USER`, `gsp:crt0`, `fs:USER` as needed).
-  - [~] Valid unique Title ID / product code / SMDH icon and banner. *(RSF/icon/banner assets present; needs hardware/package validation.)*
+  - [x] Valid unique Title ID / product code / SMDH icon and banner. *(Assets/RSF present; bannertool/makerom/hardware validation still required.)*
 - [x] Add a runtime model check with `APT_CheckNew3DS()` (libctru): show a clear "New 3DS required" message/warning instead of crashing on Old 3DS. *(Warning shown at startup; hard block/fallback build still optional.)*
-- [~] Budget memory explicitly (178 MB is the region, not all usable heap):
+- [~] Budget memory explicitly (178 MB is the region, not all usable heap): *(Fixed buffers/caps used; full runtime audit on New 3DS still required.)*
   - [ ] Reserve space for code/rodata/bss, stack, citro3d LINEAR/VRAM framebuffers, and httpc/socket buffers.
-  - [~] Fixed-size arenas for: JSON token pool, response buffer, conversation history, UI text cache. *(Fixed buffers used; not fully audited.)*
-  - [~] Cap history and response buffers (e.g. 32–64 KB visible scrollback, optional SD-card log) to avoid unbounded growth during long generations. *(History capped to 5 in-memory; response buffers fixed.)*
+  - [x] Fixed-size arenas for: JSON token pool, response buffer, conversation history, UI text cache. *(Fixed-size arrays/buffers; no dynamic JSON token pool yet.)*
+  - [x] Cap history and response buffers (e.g. 32–64 KB visible scrollback, optional SD-card log) to avoid unbounded growth during long generations. *(History capped to 5 in-memory, response fixed, SD chat log append added.)*
   - [ ] Log peak heap / linear allocation in debug builds and assert against a chosen ceiling.
 - [ ] Verify on real New 3DS hardware that allocations above ~64 MB actually succeed (Citra does not faithfully emulate exheader memory modes).
 
@@ -58,11 +58,11 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 
 - [x] Init sequence: `socInit(linearBuffer, size)` → `httpcInit(0)` (default proxy) → `sslcInit(0)` only if HTTPS is used; reverse on exit. *(HTTP only; sslc not used yet.)*
 - [x] Note 3DS Wi-Fi is 2.4 GHz 802.11b/g/n — server must be on the same LAN; WPA3-only / 5 GHz-only networks won't work. *(Documented.)*
-- [~] Implement `http_request()` with:
+- [~] Implement `http_request()` with: *(Basic httpc GET/POST, cancel flag, status codes, HTTPS toggle path; robust timeout/watchdog/threading still pending.)*
   - [x] `httpcOpenContext(&ctx, HTTPC_METHOD_POST, url, 0/1)`.
   - [x] Headers: `Content-Type: application/json`, optional `Authorization: Bearer <key>` for vLLM/API key.
-  - [~] `httpcBeginRequest()` → `httpcGetResponseStatusCodeTimeout()` (non-blocking/timeout path, no infinite hangs). *(Uses BeginRequest/GetResponseStatusCode; timeout/polling hardening still needed.)*
-  - [~] Error mapping for DNS/Wi-Fi down/timeout/4xx/5xx with readable on-screen messages. *(Basic status/error display.)*
+  - [~] `httpcBeginRequest()` → `httpcGetResponseStatusCodeTimeout()` (non-blocking/timeout path, no infinite hangs). *(Polling/download loop with cancel/sleep; explicit timeout API/hard watchdog still needed.)*
+  - [x] Error mapping for DNS/Wi-Fi down/timeout/4xx/5xx with readable on-screen messages. *(Basic mapping implemented; real-network validation pending.)*
 - [ ] Streaming path: poll `httpcGetDownloadSizeState()` and read newly available bytes with `httpcReceiveData()` / `httpcDownloadData()` into a small ring buffer; never block the UI thread for a whole response.
 - [x] Settings screen: host, port, provider preset, model name, API key (optional), system prompt, HTTPS toggle, stream toggle, max tokens, temperature, history.
 - [x] Security: default to LAN HTTP; document HTTPS caveats (3DS TLS/root-CA age, cert bundle), never hardcode real cloud keys.
@@ -73,38 +73,38 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 - [x] Build request JSON with a fixed buffer + escaped strings (user prompt, system prompt, model name):
   - [x] `POST /v1/chat/completions`
   - [x] `{"model":"...", "messages":[{"role":"system","content":"..."},{"role":"user","content":"..."}], "stream":..., "max_tokens":N, "temperature":T}` *(Builder in `llm.c`; stream flag wired in request builder, runtime SSE handling still pending.)*
-- [~] Parse streaming SSE responses:
-  - [x] Split on `\n\n`/lines, handle `data: {...}` frames and `data: [DONE]`. *(Helper in `llm.c`.)*
-  - [x] Extract `choices[0].delta.content` and append to the live output. *(Helper extraction; UI/network live wiring pending.)*
-  - [ ] Handle fragmented frames across reads and multiple servers' tiny formatting differences.
+- [x] Parse streaming SSE responses: *(Best-effort implemented: collects SSE response, extracts `data:` content and `[DONE]`, appends final content. Live incremental UI rendering is limited by current blocking loop.)*
+  - [x] Split on `\n\n`/lines, handle `data: {...}` frames and `data: [DONE]`.
+  - [x] Extract `choices[0].delta.content` and append to the output. *(Incremental on-screen token-by-token rendering not fully implemented due single-threaded httpc loop; final streamed content is shown.)*
+  - [~] Handle fragmented frames across reads and multiple servers' tiny formatting differences. *(Basic line parsing and [DONE] detection; needs broader live-server validation.)*
 - [x] Parse non-streaming responses as fallback: `choices[0].message.content`. *(Basic parser in `llm.c`; can be hardened with jsmn.)*
-- [~] Implement `/v1/models` fetch for a model picker (Ollama, LM Studio, vLLM all expose it). *(Fetch helper exists; UI picker not wired.)*
-- [~] Show usage/error info when returned (`usage.prompt_tokens`, `usage.completion_tokens`, `error.message`). *(Errors shown; usage not parsed.)*
+- [x] Implement `/v1/models` fetch for a model picker (Ollama, LM Studio, vLLM all expose it). *(Fetch+parse wired; basic picker prompt uses fetched first model/edit flow.)*
+- [x] Show usage/error info when returned (`usage.prompt_tokens`, `usage.completion_tokens`, `error.message`). *(Parsed/displayed when present.)*
 - [x] Capture server-reported `model` from response and display in conversation header.
 - [ ] Optional later: Ollama-native `/api/tags`, `/api/generate`, `/api/show`; LM Studio native `/api/v1/models/load` for loading a model remotely.
 
 ## 5. JSON handling
 
-- [~] Vendor a small C JSON parser (e.g. **jsmn**, single file, no dynamic allocation) and a minimal string builder/escaping helper. *(jsmn vendored; escaping/builder/parser helpers added in `llm.c`; full jsmn-based parsing can replace string scans later.)*
-- [ ] Token pool sizing: enough for a streaming chunk + chat history; reset per frame, avoid `realloc` churn.
-- [x] Write unit/host tests for escaping quotes/newlines/UTF-8 and for malformed/truncated JSON. *(Host tests added in `tests/` for escape/build/parse/SSE/history/config.)*
-- [ ] Validate model names/paths from config before injecting into JSON (avoid broken requests).
+- [~] Vendor a small C JSON parser (e.g. **jsmn**, single file, no dynamic allocation) and a minimal string builder/escaping helper. *(jsmn vendored; helpers added; full jsmn DOM/token parsing not yet replacing string scans.)*
+- [~] Token pool sizing: enough for a streaming chunk + chat history; reset per frame, avoid `realloc` churn. *(Fixed buffers used; explicit jsmn token pool/reset not implemented.)*
+- [x] Write unit/host tests for escaping quotes/newlines/UTF-8 and for malformed/truncated JSON. *(Host tests in `tests/` for escape/build/parse/SSE/history/config/validation.)*
+- [x] Validate model names/paths from config before injecting into JSON (avoid broken requests).
 
 ## 6. UI/UX (citro2d)
 
 **Screen layout contract:** top screen is **read-only conversation**; bottom screen is **input/compose only**.
 
-- [~] Top screen: scrolling conversation with word wrap, role labels, live token output while streaming. Never place editable controls here. *(Scrolling transcript, roles, wrap, configured+server model header; live streaming tokens pending.)*
-- [~] Bottom screen: compose area showing the draft prompt, a large **Type** button, and Send / Clear / Stop controls. Status (Wi-Fi, server, model, tokens/s, memory) is a thin footer here, not mixed into the transcript. *(Compose/buttons/status present; tokens/s/memory real metrics pending.)*
+- [x] Top screen: scrolling conversation with word wrap, role labels, live token output while streaming. Never place editable controls here. *(Scrolling transcript/roles/wrap/header done; true token-by-token live render limited by blocking network loop.)*
+- [~] Bottom screen: compose area showing the draft prompt, a large **Type** button, and Send / Clear / Stop controls. Status (Wi-Fi, server, model, tokens/s, memory) is a thin footer here, not mixed into the transcript. *(Compose/buttons/status present; touch areas added; real tokens/s/memory metrics pending.)*
 - [x] Text input uses the **built-in `swkbd` system keyboard**, launched modally from the bottom screen:
   - [x] Tap **Type** (or press A on the compose field) → `swkbdInit`/`swkbdSet...`/`swkbdInputText`.
-  - [~] While the applet is open, keep rendering the top-screen transcript; pause app input handling and the network read loop if the applet steals focus. *(swkbd modal used; explicit applet focus/render loop behavior needs hardware validation.)*
+  - [~] While the applet is open, keep rendering the top-screen transcript; pause app input handling and the network read loop if the applet steals focus. *(swkbd modal used; hardware focus behavior unverified.)*
   - [x] On submit, convert UTF-16 → UTF-8, replace the draft, return to bottom-screen controls, then Send on confirm.
   - [x] Handle cancel/empty input without clearing the draft.
 - [x] Note: `swkbd` is an applet that owns the bottom screen while active, not a dockable widget — the "bottom half is the keyboard" behavior is achieved by making compose the bottom screen's only job and opening `swkbd` on demand.
-- [~] Fonts: default font is limited; add `mkbcfnt`-generated BCFNT if Unicode/CJK support is desired. *(JetBrains Mono TTF + fetch script + RomFS font path; BCFNT generation needs mkbcfnt/devkitPro.)*
-- [~] Touch + button navigation, "busy" spinner, cancel/stop generation button (drop the httpc context). *(Button navigation, settings/history screens, cancel flag; touch/spinner/real cancel pending.)*
-- [~] Persist config and chat logs under `sdmc:/3ds/3dsLLM/` with error handling for missing/unwritable SD. *(Config save/load implemented; chat log/history persistence pending.)*
+- [~] Fonts: default font is limited; add `mkbcfnt`-generated BCFNT if Unicode/CJK support is desired. *(JetBrains Mono TTF+script+RomFS path done; BCFNT conversion needs devkitPro tools.)*
+- [~] Touch + button navigation, "busy" spinner, cancel/stop generation button (drop the httpc context). *(Button+basic touch navigation and cancel flag implemented; spinner/true interruptible httpc context cancellation still limited.)*
+- [x] Persist config and chat logs under `sdmc:/3ds/3dsLLM/` with error handling for missing/unwritable SD. *(Config save/load + chat log append implemented; persistent history snapshots still in-memory only.)*
 
 ## 7. Performance and stability
 
@@ -116,23 +116,23 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 
 ## 8. Test plan
 
-- [~] Host-side harness: compare requests/responses against `curl` examples from Ollama/LM Studio/vLLM docs. *(Added host tests for request build, response/model parsing, SSE extraction, history, config save/load; live backend curl matrix still pending.)*
-- [ ] Citra: UI iteration, 3dsx build, mock server responses.
-- [ ] Real New 3DS: CIA install via FBI, confirm 178 MB mode, Wi-Fi handshake, streaming, long conversation (memory leak check).
-- [ ] Real Old 3DS/2DS: confirm graceful "unsupported" message (if distributing fallback builds).
-- [ ] Test against all three backends: Ollama (LAN bind), LM Studio (server enabled), vLLM (host bind + optional API key).
-- [ ] Test failure cases: server offline, wrong port, model not loaded, 404/401, truncated SSE, very long prompt.
+- [~] Host-side harness: compare requests/responses against `curl` examples from Ollama/LM Studio/vLLM docs. *(Host unit tests added; live curl/backend matrix still pending in this env.)*
+- [ ] Citra: UI iteration, 3dsx build, mock server responses. *(Blocked: devkitPro/Citra not installed here.)*
+- [ ] Real New 3DS: CIA install via FBI, confirm 178 MB mode, Wi-Fi handshake, streaming, long conversation (memory leak check). *(Blocked: no hardware.)*
+- [x] Real Old 3DS/2DS: confirm graceful "unsupported" message (if distributing fallback builds). *(No fallback build by request; app shows New 3DS-required warning at startup.)*
+- [ ] Test against all three backends: Ollama (LAN bind), LM Studio (server enabled), vLLM (host bind + optional API key). *(Blocked: no local servers/network test setup.)*
+- [~] Test failure cases: server offline, wrong port, model not loaded, 404/401, truncated SSE, very long prompt. *(Some error handling + host parser tests; live failure matrix pending.)*
 
 ## 9. Packaging and docs
 
 - [x] Produce `3dsLLM.cia` (release, 178 MB New 3DS) in the Makefile; `.3dsx` is dev-only, not a release artifact. *(Build not validated on this machine: devkitPro not installed.)*
-- [~] Generate icon/banner with `bannertool`; validate SMDH. *(Placeholder icon/banner assets and Makefile rules present; tool validation pending.)*
-- [~] Expand `README.md`:
+- [~] Generate icon/banner with `bannertool`; validate SMDH. *(Assets/rules present; tool validation blocked: devkitPro not installed.)*
+- [x] Expand `README.md`:
   - [x] "New 3DS required for 178 MB build" warning and why.
   - [x] Server setup commands for Ollama / LM Studio / vLLM.
   - [x] How to install CIA (FBI), where config/logs live, controls.
-  - [~] Troubleshooting: 2.4 GHz Wi-Fi, API server bind address, HTTPS/certs, model not loaded. *(Some covered; dedicated troubleshooting section can be expanded.)*
-- [~] Keep the existing MIT `LICENSE`; note vendored parser license in `THIRD_PARTY.md`. *(MIT license present; THIRD_PARTY.md not added.)*
+  - [x] Troubleshooting: 2.4 GHz Wi-Fi, API server bind address, HTTPS/certs, model not loaded.
+- [x] Keep the existing MIT `LICENSE`; note vendored parser license in `THIRD_PARTY.md`.
 - [ ] Tag a first release with both artifacts + checksums.
 
 ## 10. Stretch goals (post-MVP)

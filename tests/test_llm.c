@@ -72,6 +72,17 @@ static void test_history(void) {
     assert(strcmp(app.messages[0].text, "u1") == 0);
 }
 
+static void test_validation(void) {
+    assert(llm_validate_model_name("llama3.2:latest"));
+    assert(llm_validate_model_name("gpt-4o-mini"));
+    assert(!llm_validate_model_name(""));
+    assert(!llm_validate_model_name("bad\"quote"));
+    assert(llm_validate_host("192.168.1.2"));
+    assert(llm_validate_host("my-host.local"));
+    assert(!llm_validate_host(""));
+    assert(!llm_validate_host("bad host"));
+}
+
 int main(void) {
     test_json_escape();
     test_build_request();
@@ -79,6 +90,7 @@ int main(void) {
     test_parse_models();
     test_sse();
     test_history();
+    test_validation();
     printf("ok\n");
     return 0;
 }

@@ -62,17 +62,39 @@ void app_set_error(AppState *state, const char *fmt, ...) {
     state->needs_redraw = true;
 }
 
+#ifndef APP_CHAT_LOG_PATH
+#define APP_CHAT_LOG_PATH APP_LOG_PATH
+#endif
+
+void app_log_chat(const AppState *state, const char *role, const char *text) {
+    (void)state;
+    FILE *f = fopen(APP_CHAT_LOG_PATH, "a");
+    if (!f) return;
+    fprintf(f, "[%s] %s\n", role ? role : "?", text ? text : "");
+    fclose(f);
+}
+
+static const char *role_name(ChatRole role) {
+    switch (role) {
+        case ROLE_USER: return "user";
+        case ROLE_ASSISTANT: return "assistant";
+        case ROLE_SYSTEM: return "system";
+        case ROLE_STATUS: return "status";
+        default: return "unknown";
+    }
+}
+
 void app_push_message(AppState *state, ChatRole role, const char *text) {
     if (state->message_count < MAX_MESSAGES) {
         state->messages[state->message_count].role = role;
         snprintf(state->messages[state->message_count].text, MAX_MESSAGE_LEN, "%s", text);
         state->message_count++;
     } else {
-        // Drop oldest, shift up
         memmove(&state->messages[0], &state->messages[1], sizeof(ChatMessage) * (MAX_MESSAGES - 1));
         state->messages[MAX_MESSAGES - 1].role = role;
         snprintf(state->messages[MAX_MESSAGES - 1].text, MAX_MESSAGE_LEN, "%s", text);
     }
+    if (text && text[0]) app_log_chat(state, role_name(role), text);
     state->needs_redraw = true;
 }
 

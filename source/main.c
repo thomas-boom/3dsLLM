@@ -2,6 +2,7 @@
 #include "config.h"
 #include "net.h"
 #include "ui.h"
+#include "llm.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -32,6 +33,7 @@ static void do_edit_host(AppState *app) {
     char tmp[MAX_HOST_LEN];
     snprintf(tmp, sizeof(tmp), "%s", app->config.host);
     if (ui_prompt_text("Server host/IP", tmp, tmp, sizeof(tmp))) {
+        if (!llm_validate_host(tmp)) { app_set_error(app, "invalid host"); return; }
         snprintf(app->config.host, sizeof(app->config.host), "%s", tmp);
         config_save(app);
         app_set_status(app, "host updated");
@@ -41,7 +43,26 @@ static void do_edit_host(AppState *app) {
 static void do_edit_model(AppState *app) {
     char tmp[MAX_MODEL_LEN];
     snprintf(tmp, sizeof(tmp), "%s", app->config.model);
-    if (ui_prompt_text("Model name", tmp, tmp, sizeof(tmp))) {
+    if (ui_prompt_text("Model name (blank=fetch list)", tmp, tmp, sizeof(tmp))) {
+        if (tmp[0] == '\0') {
+            char models[8][MAX_MODEL_LEN];
+            size_t count = 0;
+            if (net_fetch_models(app, models, 8, &count) && count > 0) {
+                // simple picker: cycle through fetched models with prompt; pick first for now
+                // show first model as suggestion; user can confirm/edit
+                snprintf(tmp, sizeof(tmp), "%s", models[0]);
+                if (ui_prompt_text("Model (fetched first)", tmp, tmp, sizeof(tmp))) {
+                    if (!llm_validate_model_name(tmp)) { app_set_error(app, "invalid model name"); return; }
+                    snprintf(app->config.model, sizeof(app->config.model), "%s", tmp);
+                    config_save(app);
+                    app_set_status(app, "model set (%u fetched)", (unsigned)count);
+                }
+            } else {
+                app_set_error(app, "model fetch failed");
+            }
+            return;
+        }
+        if (!llm_validate_model_name(tmp)) { app_set_error(app, "invalid model name"); return; }
         snprintf(app->config.model, sizeof(app->config.model), "%s", tmp);
         config_save(app);
         app_set_status(app, "model updated");
@@ -239,9 +260,36 @@ int main(int argc, char *argv[]) {
         }
 
         if (kDown & KEY_B) {
-            app.streaming = false;
             app.cancel_requested = true;
-            app_set_status(&app, "cancelled");
+            app_set_status(&app, "cancel requested");
+        }
+
+        // Basic touch controls on bottom screen: top band type, left send, mid clear, right stop
+        if (kDown & KEY_TOUCH) {
+            touchPosition t;
+            hidTouchRead(&t);
+            if (t.py < 100) {
+                kDown |= KEY_A; // reuse type path next frame not possible; handle directly
+                char out[MAX_DRAFT_LEN];
+                snprintf(out, sizeof(out), "%s", app.draft);
+                if (ui_prompt_text("Type prompt", out, out, sizeof(out))) {
+                    snprintf(app.draft, sizeof(app.draft), "%s", out);
+                    app.needs_redraw = true;
+                }
+            } else if (t.px < 80) {
+                do_send(&app);
+            } else if (t.px < 160) {
+                if (app.message_count > 0) app_history_save_current(&app);
+                memset(app.messages, 0, sizeof(app.messages));
+                app.message_count = 0;
+                app.draft[0] = '\0';
+                app_set_status(&app, "new chat");
+            } else if (t.px < 240) {
+                app.cancel_requested = true;
+                app_set_status(&app, "cancel requested");
+            } else {
+                app.settings_open = true; app.settings_index = 0; app_set_status(&app, "settings");
+            }
         }
 
         if (kDown & KEY_L) do_edit_model(&app);

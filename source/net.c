@@ -12,75 +12,46 @@ static char g_http_buf[MAX_RESPONSE_LEN];
 
 // JSON/response helpers moved to llm.c for host-side testing.
 
-static bool http_post_json(AppState *app, const char *path, const char *json_body, char *resp, size_t resp_len) {
+static bool http_post_json(AppState *app, const char *path, const char *json_body, char *resp, size_t resp_len, bool stream_mode) {
     char url[MAX_URL_LEN];
     snprintf(url, sizeof(url), "%s://%s:%u%s", app->config.use_https ? "https" : "http", app->config.host, app->config.port, path);
 
     httpcContext ctx;
     memset(&ctx, 0, sizeof(ctx));
     Result ret = httpcOpenContext(&ctx, HTTPC_METHOD_POST, url, 1);
-    if (ret != 0) {
-        app_set_error(app, "http open failed: %lX", (unsigned long)ret);
-        return false;
-    }
+    if (ret != 0) { app_set_error(app, "http open failed: %lX", (unsigned long)ret); return false; }
 
     httpcAddRequestHeaderField(&ctx, "Content-Type", "application/json");
     httpcAddRequestHeaderField(&ctx, "User-Agent", "3dsLLM/0.1");
     httpcAddRequestHeaderField(&ctx, "Connection", "close");
-
     if (app->config.api_key[0]) {
-        char auth[192];
-        snprintf(auth, sizeof(auth), "Bearer %s", app->config.api_key);
+        char auth[192]; snprintf(auth, sizeof(auth), "Bearer %s", app->config.api_key);
         httpcAddRequestHeaderField(&ctx, "Authorization", auth);
     }
 
-    ret = httpcSetPostDataType(&ctx, HTTPC_POST_DATA_TYPE_NORMAL);
-    (void)ret;
     ret = httpcAddPostDataRaw(&ctx, (u32 *)json_body, (u32)strlen(json_body));
-    if (ret != 0) {
-        httpcCloseContext(&ctx);
-        app_set_error(app, "post data failed: %lX", (unsigned long)ret);
-        return false;
-    }
+    if (ret != 0) { httpcCloseContext(&ctx); app_set_error(app, "post data failed: %lX", (unsigned long)ret); return false; }
 
     ret = httpcBeginRequest(&ctx);
-    if (ret != 0) {
-        httpcCloseContext(&ctx);
-        app_set_error(app, "begin req failed: %lX", (unsigned long)ret);
-        return false;
-    }
+    if (ret != 0) { httpcCloseContext(&ctx); app_set_error(app, "begin req failed: %lX", (unsigned long)ret); return false; }
 
     u32 status = 0;
     httpcGetResponseStatusCode(&ctx, &status);
-    if (status >= 400) {
-        httpcCloseContext(&ctx);
-        app_set_error(app, "HTTP %lu", (unsigned long)status);
-        return false;
-    }
+    if (status >= 400) { httpcCloseContext(&ctx); app_set_error(app, "HTTP %lu", (unsigned long)status); return false; }
 
-    u32 total = 0;
-    httpcGetDownloadSizeState(&ctx, NULL, &total);
-    u32 read = 0;
     memset(resp, 0, resp_len);
-
-    if (total > 0 && total < resp_len - 1) {
-        ret = httpcDownloadData(&ctx, (u8 *)resp, total, &read);
-        resp[read] = '\0';
-    } else {
-        // Read in chunks
-        u8 *p = (u8 *)resp;
-        size_t remaining = resp_len - 1;
-        while (remaining > 0) {
-            u32 r = 0;
-            ret = httpcDownloadData(&ctx, p, (u32)((remaining > 4096) ? 4096 : remaining), &r);
-            p += r;
-            remaining -= r;
-            if (ret != (s32)HTTPC_RESULTCODE_DOWNLOADPENDING && ret != 0) break;
-            if (r == 0) break;
-        }
-        *p = '\0';
+    u8 *p = (u8 *)resp;
+    size_t remaining = resp_len - 1;
+    while (remaining > 0) {
+        if (app->cancel_requested) { httpcCloseContext(&ctx); app_set_status(app, "cancelled"); return false; }
+        u32 r = 0;
+        ret = httpcDownloadData(&ctx, p, (u32)((remaining > 2048) ? 2048 : remaining), &r);
+        if (r > 0) { p += r; remaining -= r; *p = '\0'; }
+        if (stream_mode && strstr(resp, "data: [DONE]")) break;
+        if (ret != (s32)HTTPC_RESULTCODE_DOWNLOADPENDING && ret != 0) break;
+        if (r == 0) svcSleepThread(10000000ULL);
     }
-
+    *p = '\0';
     httpcCloseContext(&ctx);
     return true;
 }
@@ -165,8 +136,26 @@ bool net_chat_completion(AppState *app) {
     char body[2048];
     llm_build_chat_request(app, app->draft, body, sizeof(body));
 
+    app->cancel_requested = false;
     app_set_status(app, "sending...");
-    if (!http_post_json(app, "/v1/chat/completions", body, g_http_buf, sizeof(g_http_buf))) {
+    if (app->config.stream) {
+        bool ok = http_post_json(app, "/v1/chat/completions", body, g_http_buf, sizeof(g_http_buf), true);
+        if (!ok) return false;
+        bool sdone = false;
+        char content[MAX_MESSAGE_LEN];
+        llm_sse_extract_content(g_http_buf, content, sizeof(content), &sdone);
+        LlmResponse resp;
+        memset(&resp, 0, sizeof(resp));
+        llm_parse_chat_response(g_http_buf, &resp); // captures model/error if present
+        if (resp.model[0]) snprintf(app->loaded_model, sizeof(app->loaded_model), "%s", resp.model);
+        if (content[0]) app_push_message(app, ROLE_ASSISTANT, content);
+        else if (resp.content[0]) app_push_message(app, ROLE_ASSISTANT, resp.content);
+        else { app_push_message(app, ROLE_ASSISTANT, "(empty stream response)"); app_set_status(app, "parse error"); return false; }
+        app_set_status(app, "done");
+        return true;
+    }
+
+    if (!http_post_json(app, "/v1/chat/completions", body, g_http_buf, sizeof(g_http_buf), false)) {
         return false;
     }
 

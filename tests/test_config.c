@@ -18,6 +18,8 @@ int main(void) {
     snprintf(app.config.model, sizeof(app.config.model), "m");
     app.config.max_tokens = 99;
     app.config.temperature = 1.25f;
+    snprintf(app.config.system_prompt, sizeof(app.config.system_prompt), "sys");
+    app.config.use_https = true;
     assert(config_save(&app));
     AppState loaded;
     app_state_init(&loaded);
@@ -26,6 +28,8 @@ int main(void) {
     assert(loaded.config.port == 1234);
     assert(strcmp(loaded.config.model, "m") == 0);
     assert(loaded.config.max_tokens == 99);
+    assert(loaded.config.use_https == true);
+    assert(strcmp(loaded.config.system_prompt, "sys") == 0);
     printf("ok\n");
     return 0;
 }

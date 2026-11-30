@@ -143,3 +143,20 @@ size_t llm_sse_extract_content(const char *sse, char *out, size_t out_len, bool 
     }
     return written;
 }
+
+bool llm_validate_model_name(const char *model) {
+    if (!model || !*model) return false;
+    for (const unsigned char *p = (const unsigned char*)model; *p; p++) {
+        if (*p < 32 || *p > 126) return false;
+        if (*p == '"' || *p == '\\' || *p == '\n' || *p == '\r') return false;
+    }
+    return strlen(model) < MAX_MODEL_LEN;
+}
+
+bool llm_validate_host(const char *host) {
+    if (!host || !*host) return false;
+    for (const unsigned char *p = (const unsigned char*)host; *p; p++) {
+        if (!(isalnum(*p) || *p=='.' || *p=='-' || *p=='_' || *p==':')) return false;
+    }
+    return strlen(host) < MAX_HOST_LEN;
+}

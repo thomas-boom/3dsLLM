@@ -93,3 +93,5 @@ void app_push_message(AppState *state, ChatRole role, const char *text);
 void app_append_to_last(AppState *state, const char *text);
 void app_history_save_current(AppState *state);
 void app_history_load(AppState *state, size_t index);
+void app_log_chat(const AppState *state, const char *role, const char *text);
+

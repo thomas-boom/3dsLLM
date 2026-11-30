@@ -17,3 +17,5 @@ int llm_build_chat_request(const AppState *app, const char *user_text, char *out
 bool llm_parse_chat_response(const char *json, LlmResponse *out);
 bool llm_parse_models_response(const char *json, char out_models[][MAX_MODEL_LEN], size_t max_models, size_t *out_count);
 size_t llm_sse_extract_content(const char *sse, char *out, size_t out_len, bool *done);
+bool llm_validate_model_name(const char *model);
+bool llm_validate_host(const char *host);

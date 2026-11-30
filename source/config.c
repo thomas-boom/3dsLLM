@@ -51,10 +51,14 @@ bool config_load(AppState *app) {
     if (app->config.provider >= PROVIDER_COUNT) app->config.provider = PROVIDER_OLLAMA;
     if (app->config.port == 0) app->config.port = provider_default_port(app->config.provider);
     if (app->config.max_tokens <= 0) app->config.max_tokens = 256;
-    if (app->config.temperature <= 0.f) app->config.temperature = 0.7f;
+    if (app->config.max_tokens > 2048) app->config.max_tokens = 2048;
+    if (app->config.temperature < 0.f) app->config.temperature = 0.f;
+    if (app->config.temperature > 2.f) app->config.temperature = 2.f;
     if (app->config.system_prompt[0] == '\0')
         snprintf(app->config.system_prompt, sizeof(app->config.system_prompt),
                  "You are a helpful assistant running on a Nintendo 3DS client.");
+    for (char *p = app->config.host; *p; p++) { if (*p==' ' || *p=='\n' || *p=='\r') { *p=0; break; } }
+    for (char *p = app->config.model; *p; p++) { if (*p=='\n' || *p=='\r') { *p=0; break; } }
     return true;
 }
 

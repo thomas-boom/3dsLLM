@@ -113,25 +113,35 @@ Defaults: provider Ollama, host `192.168.1.50`, port `11434`, model `llama3.2:la
 Settings live at `sdmc:/3ds/3dsLLM/config.json` (plain `key=value` format despite the extension):
 
 ```text
-provider=0        # 0 Ollama, 1 LM Studio, 2 vLLM, 3 Custom
+provider=0
 host=192.168.1.50
 port=11434
 model=llama3.2:latest
 api_key=
+system_prompt=You are a helpful assistant running on a Nintendo 3DS client.
 stream=0
+use_https=0
 max_tokens=256
 temperature=0.70
 ```
 
-`sdmc:/3ds/3dsLLM/chat.log` is reserved for logging; conversation history is currently in memory only and is not written to disk.
+Chat is appended to `sdmc:/3ds/3dsLLM/chat.log`. Conversation history snapshots (last 5) are in-memory for the current session.
 
 ## Status & limitations
 
-- Requests currently use `"stream": false` even when the **Stream** setting is on; the streaming toggle is stored but not yet implemented in the HTTP client.
-- <kbd>B</kbd> sets a cancel flag, but the blocking request does not poll it yet.
-- History holds at most 5 snapshots and resets when the app closes; the current chat is saved on exit or **New chat**.
-- Only plain HTTP is supported — HTTPS/certificates and 5 GHz Wi-Fi are not.
-- Server must return an OpenAI-compatible `/v1/chat/completions` response; other API shapes are not supported yet.
+- **CIA-only, New 3DS only.** No Old 3DS fallback.
+- Streaming is best-effort: SSE responses are parsed, but true token-by-token live rendering is limited because the HTTP request path is still synchronous.
+- <kbd>B</kbd> sets a cancel flag checked during download; it is not a fully preemptive socket interrupt.
+- HTTPS toggle exists but certificate/TLS behavior on 3DS is limited; prefer trusted LAN HTTP.
+- History holds at most 5 snapshots in memory and resets on app close (current chat saved to history on New chat/exit flow).
+- Build/hardware validation is blocked in this environment (no devkitPro/Citra/New 3DS/live LLM servers).
+
+## Troubleshooting
+
+- **2.4 GHz Wi-Fi:** 3DS supports 2.4 GHz only.
+- **Server bind address:** bind server to `0.0.0.0`/LAN IP, not only `127.0.0.1`.
+- **HTTPS/certs:** local/self-signed HTTPS may fail on 3DS; use HTTP on trusted LAN.
+- **Model not loaded:** confirm model name matches `/v1/models`; in Settings > Model, leave blank to fetch first model.
 
 See `TODO.md` for the full roadmap.
 
