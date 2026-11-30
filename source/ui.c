@@ -1,0 +1,184 @@
+#include "ui.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define COLOR_BG        C2D_Color32(0x1A, 0x1A, 0x1A, 0xFF)  // dark grey
+#define COLOR_BG2       C2D_Color32(0x22, 0x22, 0x22, 0xFF)
+#define COLOR_PANEL     C2D_Color32(0x2A, 0x2A, 0x2A, 0xFF)
+#define COLOR_BORDER    C2D_Color32(0x70, 0x70, 0x70, 0xFF)
+#define COLOR_TEXT      C2D_Color32(0xF0, 0xF0, 0xF0, 0xFF)  // near-white
+#define COLOR_MUTED     C2D_Color32(0xB0, 0xB0, 0xB0, 0xFF)
+#define COLOR_DIM       C2D_Color32(0x80, 0x80, 0x80, 0xFF)
+#define COLOR_ACCENT    C2D_Color32(0xD0, 0xD0, 0xD0, 0xFF)
+#define COLOR_ERROR     C2D_Color32(0xFF, 0x90, 0x90, 0xFF)
+#define COLOR_USER      C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF)
+#define COLOR_ASSISTANT C2D_Color32(0xD8, 0xD8, 0xD8, 0xFF)
+
+static void draw_text(Ui *ui, float x, float y, float scale, u32 color, const char *str) {
+    if (!str || !*str) return;
+    C2D_Text txt;
+    C2D_TextBufClear(ui->text_buf);
+    if (ui->font_loaded) {
+        C2D_TextFontParse(&txt, ui->font, ui->text_buf, str);
+    } else {
+        C2D_TextParse(&txt, ui->text_buf, str);
+    }
+    C2D_TextOptimize(&txt);
+    C2D_DrawText(&txt, C2D_WithColor, x, y, 0.5f, scale, scale, color);
+}
+
+static void draw_text_wrap(Ui *ui, float x, float y, float scale, u32 color, float wrap_w, const char *str) {
+    if (!str || !*str) return;
+    C2D_Text txt;
+    C2D_TextBufClear(ui->text_buf);
+    if (ui->font_loaded) {
+        C2D_TextFontParse(&txt, ui->font, ui->text_buf, str);
+    } else {
+        C2D_TextParse(&txt, ui->text_buf, str);
+    }
+    C2D_TextOptimize(&txt);
+    C2D_DrawText(&txt, C2D_WithColor | C2D_WordWrap, x, y, 0.5f, scale, scale, color, wrap_w);
+}
+
+static const char *role_label(ChatRole role) {
+    switch (role) {
+        case ROLE_USER: return "YOU";
+        case ROLE_ASSISTANT: return "ASSISTANT";
+        case ROLE_SYSTEM: return "SYSTEM";
+        case ROLE_STATUS: return "STATUS";
+        default: return "?";
+    }
+}
+
+static u32 role_color(ChatRole role) {
+    switch (role) {
+        case ROLE_USER: return COLOR_USER;
+        case ROLE_ASSISTANT: return COLOR_ASSISTANT;
+        case ROLE_STATUS: return COLOR_DIM;
+        default: return COLOR_MUTED;
+    }
+}
+
+bool ui_init(Ui *ui) {
+    memset(ui, 0, sizeof(*ui));
+    gfxInitDefault();
+    C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
+    C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
+    C2D_Prepare();
+    ui->top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
+    ui->bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
+    ui->text_buf = C2D_TextBufNew(4096);
+
+    ui->font = C2D_FontLoad("romfs:/fonts/JetBrainsMono-Regular.bcfnt");
+    ui->font_loaded = (ui->font != NULL);
+    return ui->top && ui->bottom && ui->text_buf;
+}
+
+void ui_exit(Ui *ui) {
+    if (ui->font_loaded && ui->font) C2D_FontFree(ui->font);
+    if (ui->text_buf) C2D_TextBufDelete(ui->text_buf);
+    C2D_Fini();
+    C3D_Fini();
+    gfxExit();
+}
+
+static void draw_top(Ui *ui, const AppState *app) {
+    C2D_TargetClear(ui->top, COLOR_BG);
+    C2D_SceneBegin(ui->top);
+
+    draw_text(ui, 8, 6, 0.55f, COLOR_TEXT, "3dsLLM");
+    char meta[160];
+    snprintf(meta, sizeof(meta), "%s@%s:%u  %s", provider_name(app->config.provider),
+             app->config.host, (unsigned)app->config.port, app->config.model);
+    draw_text(ui, 78, 8, 0.38f, COLOR_MUTED, meta);
+    const char *net = app->streaming ? "* streaming" : "* ready";
+    draw_text(ui, 340, 8, 0.38f, app->streaming ? COLOR_TEXT : COLOR_MUTED, net);
+    C2D_DrawRectSolid(0, 22, 0, 400, 1, COLOR_BORDER);
+
+    // Conversation area
+    float y = 28.0f;
+    const float bottom_limit = 228.0f;
+    size_t start = 0;
+    // Simple back-scroll: show last messages that fit (rough estimate)
+    if (app->message_count > 6) start = app->message_count - 6;
+
+    for (size_t i = start; i < app->message_count && y < bottom_limit; i++) {
+        const ChatMessage *m = &app->messages[i];
+        draw_text(ui, 8, y, 0.36f, COLOR_DIM, role_label(m->role));
+        y += 12.0f;
+        draw_text_wrap(ui, 10, y, 0.42f, role_color(m->role), 380.0f, m->text);
+        // Estimate height - rough, citro2d doesn't give wrapped height easily here
+        size_t len = strnlen(m->text, MAX_MESSAGE_LEN);
+        int lines = 1 + (int)(len / 52);
+        if (lines < 1) lines = 1;
+        y += (float)lines * 13.0f + 6.0f;
+    }
+
+    if (app->error_line[0]) {
+        C2D_DrawRectSolid(0, 224, 0, 400, 16, C2D_Color32(0x35, 0x18, 0x18, 0xFF));
+        draw_text(ui, 8, 227, 0.35f, COLOR_ERROR, app->error_line);
+    }
+}
+
+static void draw_bottom(Ui *ui, const AppState *app) {
+    C2D_TargetClear(ui->bottom, COLOR_BG);
+    C2D_SceneBegin(ui->bottom);
+
+    draw_text(ui, 8, 6, 0.45f, COLOR_TEXT, "COMPOSE");
+    C2D_DrawRectSolid(0, 20, 0, 320, 1, COLOR_BORDER);
+
+    // Draft box
+    C2D_DrawRectSolid(8, 28, 0, 304, 86, COLOR_PANEL);
+    C2D_DrawRectSolid(8, 28, 0, 304, 1, COLOR_BORDER);
+    C2D_DrawRectSolid(8, 113, 0, 304, 1, COLOR_BORDER);
+    C2D_DrawRectSolid(8, 28, 0, 1, 86, COLOR_BORDER);
+    C2D_DrawRectSolid(311, 28, 0, 1, 86, COLOR_BORDER);
+
+    if (app->draft[0]) {
+        draw_text_wrap(ui, 14, 34, 0.42f, COLOR_TEXT, 292.0f, app->draft);
+    } else {
+        draw_text(ui, 14, 34, 0.42f, COLOR_DIM, "Tap Type or press A to compose...");
+    }
+
+    // Buttons
+    float by = 124.0f;
+    C2D_DrawRectSolid(8,   by, 0, 72, 26, COLOR_PANEL); draw_text(ui, 14,  by + 6, 0.38f, COLOR_TEXT,  "[A] Type");
+    C2D_DrawRectSolid(86,  by, 0, 72, 26, COLOR_PANEL); draw_text(ui, 92,  by + 6, 0.38f, COLOR_TEXT,  "[Y] Send");
+    C2D_DrawRectSolid(164, by, 0, 72, 26, COLOR_PANEL); draw_text(ui, 170, by + 6, 0.38f, COLOR_MUTED, "[X] Clear");
+    C2D_DrawRectSolid(242, by, 0, 70, 26, COLOR_PANEL); draw_text(ui, 248, by + 6, 0.38f, COLOR_MUTED, "[B] Stop");
+
+    C2D_DrawRectSolid(8,   by + 32, 0, 72, 26, COLOR_PANEL); draw_text(ui, 14,  by + 38, 0.36f, COLOR_DIM, "[L] Model");
+    C2D_DrawRectSolid(86,  by + 32, 0, 72, 26, COLOR_PANEL); draw_text(ui, 92,  by + 38, 0.36f, COLOR_DIM, "[R] Host");
+    C2D_DrawRectSolid(164, by + 32, 0, 148, 26, COLOR_PANEL); draw_text(ui, 170, by + 38, 0.36f, COLOR_DIM, "[SELECT] Settings");
+
+    // Status footer
+    char footer[160];
+    snprintf(footer, sizeof(footer), "Wi-Fi:%s  %s  heap:?/%sMB",
+             osGetWifiStrength() > 0 ? "ok" : "off",
+             app->status_line,
+             "178");
+    C2D_DrawRectSolid(0, 224, 0, 320, 16, COLOR_BG2);
+    draw_text(ui, 8, 227, 0.33f, COLOR_DIM, footer);
+}
+
+void ui_draw(Ui *ui, const AppState *app) {
+    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    draw_top(ui, app);
+    draw_bottom(ui, app);
+    C3D_FrameEnd(0);
+}
+
+bool ui_prompt_text(const char *hint, const char *initial, char *out, size_t out_len) {
+    if (!out || out_len == 0) return false;
+    SwkbdState swkbd;
+    swkbdInit(&swkbd, SWKBD_TYPE_NORMAL, 2, (int)out_len - 1);
+    swkbdSetHintText(&swkbd, hint ? hint : "Enter text");
+    if (initial && initial[0]) swkbdSetInitialText(&swkbd, initial);
+    swkbdSetButton(&swkbd, SWKBD_BUTTON_LEFT, "Cancel", false);
+    swkbdSetButton(&swkbd, SWKBD_BUTTON_RIGHT, "OK", true);
+    swkbdSetFeatures(&swkbd, SWKBD_DARKEN_TOP_SCREEN | SWKBD_PREDICTIVE_INPUT);
+
+    SwkbdButton button = swkbdInputText(&swkbd, out, out_len);
+    return button == SWKBD_BUTTON_RIGHT || button == SWKBD_BUTTON_CONFIRM;
+}
