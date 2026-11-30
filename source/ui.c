@@ -1,6 +1,7 @@
 #include "ui.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define COLOR_BG        C2D_Color32(0x1A, 0x1A, 0x1A, 0xFF)  // dark grey
@@ -28,7 +29,8 @@ static void draw_text(Ui *ui, float x, float y, float scale, u32 color, const ch
     C2D_DrawText(&txt, C2D_WithColor, x, y, 0.5f, scale, scale, color);
 }
 
-static void draw_text_wrap(Ui *ui, float x, float y, float scale, u32 color, float wrap_w, const char *str) {
+static void draw_text_wrap_aligned(Ui *ui, float x, float y, float scale, u32 color,
+                                   float wrap_w, const char *str, bool right_aligned) {
     if (!str || !*str) return;
     C2D_Text txt;
     C2D_TextBufClear(ui->text_buf);
@@ -38,7 +40,13 @@ static void draw_text_wrap(Ui *ui, float x, float y, float scale, u32 color, flo
         C2D_TextParse(&txt, ui->text_buf, str);
     }
     C2D_TextOptimize(&txt);
-    C2D_DrawText(&txt, C2D_WithColor | C2D_WordWrap, x, y, 0.5f, scale, scale, color, wrap_w);
+    u32 flags = C2D_WithColor | C2D_WordWrap |
+                (right_aligned ? C2D_AlignRight : C2D_AlignLeft);
+    C2D_DrawText(&txt, flags, x, y, 0.5f, scale, scale, color, wrap_w);
+}
+
+static void draw_text_wrap(Ui *ui, float x, float y, float scale, u32 color, float wrap_w, const char *str) {
+    draw_text_wrap_aligned(ui, x, y, scale, color, wrap_w, str, false);
 }
 
 static const char *role_label(ChatRole role) {
@@ -106,9 +114,12 @@ static void draw_top(Ui *ui, const AppState *app) {
 
     for (size_t i = start; i < app->message_count && y < bottom_limit; i++) {
         const ChatMessage *m = &app->messages[i];
-        draw_text(ui, 8, y, 0.36f, COLOR_DIM, role_label(m->role));
+        bool assistant = m->role == ROLE_ASSISTANT;
+        draw_text_wrap_aligned(ui, 10, y, 0.36f, COLOR_DIM, 380.0f,
+                               role_label(m->role), assistant);
         y += 12.0f;
-        draw_text_wrap(ui, 10, y, 0.42f, role_color(m->role), 380.0f, m->text);
+        draw_text_wrap_aligned(ui, 10, y, 0.42f, role_color(m->role), 380.0f,
+                               m->text, assistant);
         // Estimate height - rough, citro2d doesn't give wrapped height easily here
         size_t len = strnlen(m->text, MAX_MESSAGE_LEN);
         int lines = 1 + (int)(len / 52);
@@ -118,7 +129,11 @@ static void draw_top(Ui *ui, const AppState *app) {
 
     if (app->error_line[0]) {
         C2D_DrawRectSolid(0, 224, 0, 400, 16, C2D_Color32(0x35, 0x18, 0x18, 0xFF));
-        draw_text(ui, 8, 227, 0.35f, COLOR_ERROR, app->error_line);
+        char diagnostic[208];
+        snprintf(diagnostic, sizeof(diagnostic), "ERR[%s:%08lX] %.120s",
+                 app->error_code[0] ? app->error_code : "APP",
+                 (unsigned long)app->error_value, app->error_line);
+        draw_text(ui, 8, 227, 0.31f, COLOR_ERROR, diagnostic);
     }
 }
 
@@ -162,15 +177,48 @@ static void draw_bottom(Ui *ui, const AppState *app) {
     C2D_TargetClear(ui->bottom, COLOR_BG);
     C2D_SceneBegin(ui->bottom);
 
+    if (app->models_open) {
+        draw_text(ui, 8, 6, 0.45f, COLOR_TEXT, "SELECT MODEL");
+        char endpoint[96];
+        snprintf(endpoint, sizeof(endpoint), "%s:%u", app->config.host,
+                 (unsigned)app->config.port);
+        draw_text(ui, 125, 8, 0.32f, COLOR_MUTED, endpoint);
+        C2D_DrawRectSolid(0, 20, 0, 320, 1, COLOR_BORDER);
+
+        if (app->available_model_count == 0) {
+            draw_text(ui, 12, 45, 0.36f, COLOR_DIM, "No models discovered.");
+            draw_text(ui, 12, 66, 0.34f, COLOR_MUTED, "Check server IP and port, then Refresh.");
+        } else {
+            for (int row = 0; row < 6; row++) {
+                size_t index = (size_t)(app->model_scroll + row);
+                if (index >= app->available_model_count) break;
+                float y = 28.0f + row * 27.0f;
+                bool selected = ((int)index == app->model_index);
+                if (selected) C2D_DrawRectSolid(6, y - 2, 0, 308, 24, COLOR_PANEL);
+                char label[MAX_MODEL_LEN + 4];
+                snprintf(label, sizeof(label), "%c %s", selected ? '>' : ' ',
+                         app->available_models[index]);
+                draw_text(ui, 12, y + 3, 0.35f, selected ? COLOR_ACCENT : COLOR_TEXT, label);
+            }
+        }
+        C2D_DrawRectSolid(8, 197, 0, 145, 24, COLOR_PANEL);
+        C2D_DrawRectSolid(167, 197, 0, 145, 24, COLOR_PANEL);
+        draw_text(ui, 38, 203, 0.34f, COLOR_TEXT, "Refresh");
+        draw_text(ui, 195, 203, 0.34f, COLOR_TEXT, "Enter manually");
+        C2D_DrawRectSolid(0, 224, 0, 320, 16, COLOR_BG2);
+        draw_text(ui, 8, 227, 0.30f, COLOR_DIM, "Tap a model to select | B back");
+        return;
+    }
+
     if (app->settings_open) {
         draw_text(ui, 8, 6, 0.45f, COLOR_TEXT, "SETTINGS");
         draw_text(ui, 88, 8, 0.34f, COLOR_MUTED, "[A] edit  [B] back");
         C2D_DrawRectSolid(0, 20, 0, 320, 1, COLOR_BORDER);
 
         for (int i = 0; i < SETTINGS_ITEM_COUNT; i++) {
-            float y = 28.0f + i * 20.0f;
+            float y = 27.0f + i * 16.0f;
             bool sel = (i == app->settings_index);
-            if (sel) C2D_DrawRectSolid(6, y - 2, 0, 308, 18, COLOR_PANEL);
+            if (sel) C2D_DrawRectSolid(6, y - 1, 0, 308, 15, COLOR_PANEL);
             draw_text(ui, 10, y, 0.36f, sel ? COLOR_TEXT : COLOR_MUTED, setting_label(i));
             char val[160];
             setting_value(app, i, val, sizeof(val));
@@ -178,7 +226,7 @@ static void draw_bottom(Ui *ui, const AppState *app) {
         }
 
         C2D_DrawRectSolid(0, 224, 0, 320, 16, COLOR_BG2);
-        draw_text(ui, 8, 227, 0.33f, COLOR_DIM, "D-Pad select | A edit | B/SELECT close");
+        draw_text(ui, 8, 227, 0.30f, COLOR_DIM, "Tap row to edit | D-pad/A | B close");
         return;
     }
 
@@ -249,6 +297,33 @@ void ui_draw(Ui *ui, const AppState *app) {
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     draw_top(ui, app);
     draw_bottom(ui, app);
+    C3D_FrameEnd(0);
+}
+
+void ui_draw_splash(Ui *ui, const char *status, unsigned progress) {
+    if (progress > 100) progress = 100;
+    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+
+    C2D_TargetClear(ui->top, COLOR_BG);
+    C2D_SceneBegin(ui->top);
+    C2D_DrawRectSolid(0, 0, 0, 400, 240, COLOR_BG);
+    C2D_DrawRectSolid(0, 58, 0, 400, 2, COLOR_BORDER);
+    C2D_DrawCircleSolid(200, 111, 0, 43, COLOR_PANEL);
+    C2D_DrawCircleSolid(200, 111, 0, 37, COLOR_BG2);
+    draw_text(ui, 170, 91, 0.8f, COLOR_ACCENT, "3L");
+    draw_text(ui, 127, 163, 0.72f, COLOR_TEXT, "3dsLLM");
+    draw_text(ui, 91, 190, 0.38f, COLOR_MUTED, "LOCAL AI CHAT CLIENT");
+
+    C2D_TargetClear(ui->bottom, COLOR_BG2);
+    C2D_SceneBegin(ui->bottom);
+    draw_text(ui, 18, 63, 0.42f, COLOR_TEXT, status ? status : "Loading...");
+    C2D_DrawRectSolid(18, 103, 0, 284, 14, COLOR_PANEL);
+    C2D_DrawRectSolid(20, 105, 0, 280 * ((float)progress / 100.0f), 10, COLOR_ACCENT);
+    char percent[16];
+    snprintf(percent, sizeof(percent), "%u%%", progress);
+    draw_text(ui, 145, 133, 0.36f, COLOR_MUTED, percent);
+    draw_text(ui, 77, 190, 0.32f, COLOR_DIM, "NEW NINTENDO 3DS");
+
     C3D_FrameEnd(0);
 }
 

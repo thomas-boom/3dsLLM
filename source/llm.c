@@ -73,10 +73,47 @@ int llm_build_chat_request(const AppState *app, const char *user_text, char *out
     llm_json_escape(sys, sys_esc, sizeof(sys_esc));
     llm_json_escape(app->config.model, model_esc, sizeof(model_esc));
     const char *stream_str = app->config.stream ? "true" : "false";
-    return snprintf(out, out_len,
+    int n = snprintf(out, out_len,
         "{\"model\":\"%s\",\"stream\":%s,\"max_tokens\":%d,\"temperature\":%.2f,"
-        "\"messages\":[{\"role\":\"system\",\"content\":\"%s\"},{\"role\":\"user\",\"content\":\"%s\"}]}",
-        model_esc, stream_str, app->config.max_tokens, app->config.temperature, sys_esc, user_esc);
+        "\"messages\":[{\"role\":\"system\",\"content\":\"%s\"}",
+        model_esc, stream_str, app->config.max_tokens, app->config.temperature, sys_esc);
+    if (n < 0 || (size_t)n >= out_len) return n;
+    size_t used = (size_t)n;
+
+    // Include the most recent chat messages. The current user message is already
+    // in AppState in the normal send path, so avoid adding it twice.
+    bool current_in_history = app->message_count > 0 &&
+        app->messages[app->message_count - 1].role == ROLE_USER &&
+        strcmp(app->messages[app->message_count - 1].text, user_text ? user_text : "") == 0;
+    size_t first = app->message_count;
+    size_t included = 0;
+    while (first > 0 && included < 5) {
+        first--;
+        if (app->messages[first].role == ROLE_USER || app->messages[first].role == ROLE_ASSISTANT)
+            included++;
+    }
+    for (size_t i = first; i < app->message_count; i++) {
+        const ChatMessage *m = &app->messages[i];
+        const char *role = m->role == ROLE_USER ? "user" :
+                           m->role == ROLE_ASSISTANT ? "assistant" : NULL;
+        if (!role || (current_in_history && m->role == ROLE_USER &&
+                      strcmp(m->text, user_text ? user_text : "") == 0)) continue;
+        char escaped[MAX_MESSAGE_LEN * 6];
+        llm_json_escape(m->text, escaped, sizeof(escaped));
+        n = snprintf(out + used, out_len - used,
+                     ",{\"role\":\"%s\",\"content\":\"%s\"}", role, escaped);
+        if (n < 0 || (size_t)n >= out_len - used) return (int)(used + (n > 0 ? n : 0));
+        used += (size_t)n;
+    }
+    if (!current_in_history) {
+        n = snprintf(out + used, out_len - used,
+                     ",{\"role\":\"user\",\"content\":\"%s\"}", user_esc);
+        if (n < 0 || (size_t)n >= out_len - used) return (int)(used + (n > 0 ? n : 0));
+        used += (size_t)n;
+    }
+    n = snprintf(out + used, out_len - used, "]}");
+    if (n < 0 || (size_t)n >= out_len - used) return (int)(used + (n > 0 ? n : 0));
+    return (int)(used + (size_t)n);
 }
 
 bool llm_parse_chat_response(const char *json, LlmResponse *out) {

@@ -55,6 +55,18 @@ void app_set_status(AppState *state, const char *fmt, ...) {
 }
 
 void app_set_error(AppState *state, const char *fmt, ...) {
+    snprintf(state->error_code, sizeof(state->error_code), "APP");
+    state->error_value = 0;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(state->error_line, sizeof(state->error_line), fmt, ap);
+    va_end(ap);
+    state->needs_redraw = true;
+}
+
+void app_set_error_code(AppState *state, const char *code, uint32_t value, const char *fmt, ...) {
+    snprintf(state->error_code, sizeof(state->error_code), "%s", code ? code : "APP");
+    state->error_value = value;
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(state->error_line, sizeof(state->error_line), fmt, ap);
@@ -72,6 +84,30 @@ void app_log_chat(const AppState *state, const char *role, const char *text) {
     if (!f) return;
     fprintf(f, "[%s] %s\n", role ? role : "?", text ? text : "");
     fclose(f);
+}
+
+void app_checkpoint(const AppState *state) {
+    char temp_path[sizeof(APP_CHECKPOINT_PATH) + 5];
+    snprintf(temp_path, sizeof(temp_path), "%s.tmp", APP_CHECKPOINT_PATH);
+    FILE *f = fopen(temp_path, "w");
+    if (!f) return;
+    for (size_t i = 0; i < state->message_count; i++) {
+        const ChatMessage *m = &state->messages[i];
+        fprintf(f, "%d\t", (int)m->role);
+        for (const unsigned char *p = (const unsigned char *)m->text; *p; p++) {
+            if (*p == '\\' || *p == '\n' || *p == '\r' || *p == '\t') {
+                fputc('\\', f);
+                fputc(*p == '\n' ? 'n' : *p == '\r' ? 'r' : *p == '\t' ? 't' : '\\', f);
+            } else {
+                fputc(*p, f);
+            }
+        }
+        fputc('\n', f);
+    }
+    fflush(f);
+    fclose(f);
+    remove(APP_CHECKPOINT_PATH);
+    rename(temp_path, APP_CHECKPOINT_PATH);
 }
 
 static const char *role_name(ChatRole role) {

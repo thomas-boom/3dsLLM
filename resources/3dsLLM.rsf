@@ -44,6 +44,7 @@ AccessControlInfo:
   SystemMode                    : 64MB
 
   MemoryType                    : Application
+  HandleTableSize               : 0x200
   SystemCallAccess:
     ArbitrateAddress: 34
     Break: 60

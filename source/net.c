@@ -2,13 +2,29 @@
 #include "llm.h"
 
 #include <3ds.h>
-#include <malloc.h>
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static char g_http_buf[MAX_RESPONSE_LEN];
+static u8 g_soc_buffer[0x100000] __attribute__((aligned(0x1000)));
+static httpcContext *g_active_context;
+static u64 g_last_progress_ticks;
+
+u64 net_last_progress_ticks(void) {
+    return __atomic_load_n(&g_last_progress_ticks, __ATOMIC_ACQUIRE);
+}
+
+static void close_context(httpcContext *ctx) {
+    __atomic_store_n(&g_active_context, NULL, __ATOMIC_RELEASE);
+    httpcCloseContext(ctx);
+}
+
+void net_cancel_active(void) {
+    httpcContext *ctx = __atomic_load_n(&g_active_context, __ATOMIC_ACQUIRE);
+    if (ctx) httpcCancelConnection(ctx);
+}
 
 // JSON/response helpers moved to llm.c for host-side testing.
 
@@ -19,7 +35,8 @@ static bool http_post_json(AppState *app, const char *path, const char *json_bod
     httpcContext ctx;
     memset(&ctx, 0, sizeof(ctx));
     Result ret = httpcOpenContext(&ctx, HTTPC_METHOD_POST, url, 1);
-    if (ret != 0) { app_set_error(app, "http open failed: %lX", (unsigned long)ret); return false; }
+    if (ret != 0) { app_set_error_code(app, "HTTP_OPEN", (uint32_t)ret, "http open failed"); return false; }
+    __atomic_store_n(&g_active_context, &ctx, __ATOMIC_RELEASE);
 
     httpcAddRequestHeaderField(&ctx, "Content-Type", "application/json");
     httpcAddRequestHeaderField(&ctx, "User-Agent", "3dsLLM/0.1");
@@ -30,29 +47,46 @@ static bool http_post_json(AppState *app, const char *path, const char *json_bod
     }
 
     ret = httpcAddPostDataRaw(&ctx, (u32 *)json_body, (u32)strlen(json_body));
-    if (ret != 0) { httpcCloseContext(&ctx); app_set_error(app, "post data failed: %lX", (unsigned long)ret); return false; }
+    if (ret != 0) { close_context(&ctx); app_set_error_code(app, "HTTP_POST", (uint32_t)ret, "post data failed"); return false; }
 
     ret = httpcBeginRequest(&ctx);
-    if (ret != 0) { httpcCloseContext(&ctx); app_set_error(app, "begin req failed: %lX", (unsigned long)ret); return false; }
+    if (ret != 0) { close_context(&ctx); app_set_error_code(app, "HTTP_BEGIN", (uint32_t)ret, "begin request failed"); return false; }
 
     u32 status = 0;
-    httpcGetResponseStatusCode(&ctx, &status);
-    if (status >= 400) { httpcCloseContext(&ctx); app_set_error(app, "HTTP %lu", (unsigned long)status); return false; }
+    __atomic_store_n(&g_last_progress_ticks, svcGetSystemTick(), __ATOMIC_RELEASE);
+    ret = httpcGetResponseStatusCodeTimeout(&ctx, &status, 15ULL * 1000000000ULL);
+    if (ret != 0) {
+        httpcCancelConnection(&ctx);
+        close_context(&ctx);
+        app_set_error_code(app, "HTTP_HEADER", (uint32_t)ret, "response header timed out");
+        return false;
+    }
+    if (status >= 400) { close_context(&ctx); app_set_error_code(app, "HTTP_STATUS", status, "server returned HTTP %lu", (unsigned long)status); return false; }
 
     memset(resp, 0, resp_len);
     u8 *p = (u8 *)resp;
     size_t remaining = resp_len - 1;
     while (remaining > 0) {
-        if (app->cancel_requested) { httpcCloseContext(&ctx); app_set_status(app, "cancelled"); return false; }
+        if (__atomic_load_n(&app->cancel_requested, __ATOMIC_ACQUIRE)) {
+            httpcCancelConnection(&ctx);
+            close_context(&ctx);
+            app_set_error_code(app, "HTTP_CANCEL", 0, "request cancelled");
+            return false;
+        }
         u32 r = 0;
         ret = httpcDownloadData(&ctx, p, (u32)((remaining > 2048) ? 2048 : remaining), &r);
-        if (r > 0) { p += r; remaining -= r; *p = '\0'; }
+        if (r > 0) {
+            p += r;
+            remaining -= r;
+            *p = '\0';
+            __atomic_store_n(&g_last_progress_ticks, svcGetSystemTick(), __ATOMIC_RELEASE);
+        }
         if (stream_mode && strstr(resp, "data: [DONE]")) break;
         if (ret != (s32)HTTPC_RESULTCODE_DOWNLOADPENDING && ret != 0) break;
         if (r == 0) svcSleepThread(10000000ULL);
     }
     *p = '\0';
-    httpcCloseContext(&ctx);
+    close_context(&ctx);
     return true;
 }
 
@@ -64,7 +98,7 @@ static bool http_get_text(AppState *app, const char *path, char *resp, size_t re
     memset(&ctx, 0, sizeof(ctx));
     Result ret = httpcOpenContext(&ctx, HTTPC_METHOD_GET, url, 1);
     if (ret != 0) {
-        app_set_error(app, "http get failed: %lX", (unsigned long)ret);
+        app_set_error_code(app, "HTTP_GET", (uint32_t)ret, "http get open failed");
         return false;
     }
     httpcAddRequestHeaderField(&ctx, "User-Agent", "3dsLLM/0.1");
@@ -77,14 +111,14 @@ static bool http_get_text(AppState *app, const char *path, char *resp, size_t re
     ret = httpcBeginRequest(&ctx);
     if (ret != 0) {
         httpcCloseContext(&ctx);
-        app_set_error(app, "begin get failed: %lX", (unsigned long)ret);
+        app_set_error_code(app, "HTTP_GET_BEGIN", (uint32_t)ret, "begin model request failed");
         return false;
     }
     u32 status = 0;
     httpcGetResponseStatusCode(&ctx, &status);
     if (status >= 400) {
         httpcCloseContext(&ctx);
-        app_set_error(app, "HTTP %lu", (unsigned long)status);
+        app_set_error_code(app, "HTTP_STATUS", status, "server returned HTTP %lu", (unsigned long)status);
         return false;
     }
 
@@ -104,16 +138,15 @@ static bool http_get_text(AppState *app, const char *path, char *resp, size_t re
 }
 
 bool net_init(AppState *app) {
-    (void)app;
-    Result ret = socInit((u32 *)memalign(0x1000, 0x100000), 0x100000);
+    Result ret = socInit((u32 *)g_soc_buffer, sizeof(g_soc_buffer));
     if (ret != 0) {
-        app_set_error(app, "socInit failed: %lX", (unsigned long)ret);
+        app_set_error_code(app, "SOC_INIT", (uint32_t)ret, "socket service init failed");
         return false;
     }
     ret = httpcInit(0);
     if (ret != 0) {
         socExit();
-        app_set_error(app, "httpcInit failed: %lX", (unsigned long)ret);
+        app_set_error_code(app, "HTTPC_INIT", (uint32_t)ret, "HTTP service init failed");
         return false;
     }
     app_set_status(app, "net ready");
@@ -129,14 +162,21 @@ bool net_fetch_models(AppState *app, char out_models[][MAX_MODEL_LEN], size_t ma
     if (out_count) *out_count = 0;
     char buf[4096];
     if (!http_get_text(app, "/v1/models", buf, sizeof(buf))) return false;
-    return llm_parse_models_response(buf, out_models, max_models, out_count);
+    if (!llm_parse_models_response(buf, out_models, max_models, out_count)) {
+        app_set_error_code(app, "MODEL_PARSE", 1, "no model IDs found in /v1/models response");
+        return false;
+    }
+    return true;
 }
 
 bool net_chat_completion(AppState *app) {
-    char body[2048];
-    llm_build_chat_request(app, app->draft, body, sizeof(body));
+    char body[MAX_REQUEST_LEN];
+    int body_len = llm_build_chat_request(app, app->draft, body, sizeof(body));
+    if (body_len < 0 || (size_t)body_len >= sizeof(body)) {
+        app_set_error_code(app, "REQ_SIZE", (uint32_t)body_len, "request exceeds fixed buffer");
+        return false;
+    }
 
-    app->cancel_requested = false;
     app_set_status(app, "sending...");
     if (app->config.stream) {
         bool ok = http_post_json(app, "/v1/chat/completions", body, g_http_buf, sizeof(g_http_buf), true);

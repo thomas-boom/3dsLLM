@@ -21,8 +21,8 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 
 ## 1. Toolchain and project skeleton
 
-- [ ] Install devkitPro (`3ds-dev` group via `dkp-pacman -S 3ds-dev`) → devkitARM + libctru + citro3d/citro2d. *(Not installed on this machine.)*
-- [ ] Install packaging tools: `makerom`, `bannertool` (and `tex3ds`/`mkbcfnt` if using assets/fonts), `3dslink`, Citra for emulation.
+- [x] Install devkitPro (`3ds-dev` group via `dkp-pacman -S 3ds-dev`) → devkitARM + libctru + citro3d/citro2d. *(Installed under `/opt/devkitpro`; set `DEVKITPRO=/opt/devkitpro` and `DEVKITARM=/opt/devkitpro/devkitARM` in build shells.)*
+- [x] Install packaging tools: `makerom`, `bannertool`, `tex3ds`/`mkbcfnt`, and `3dslink`. *(Available under `/Users/thomasboom/.local/bin` and `/opt/devkitpro/tools/bin`; Citra is still not installed.)*
 - [x] Create project layout:
   - [x] `source/main.c` — app loop, services init/exit.
   - [x] `source/net.c` — Wi-Fi/httpc wrapper.
@@ -108,11 +108,11 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 
 ## 7. Performance and stability
 
-- [ ] Move network/JSON work off the render thread if needed (libctru threads example); protect shared buffers with locks.
-- [ ] Avoid large `malloc`/`free` cycles; prefer preallocated pools and reuse.
-- [ ] Poll input during streaming so the app stays responsive and HOME button/applet rules are respected.
-- [ ] Add watchdog timeouts for connect, first token, and inter-token stalls.
-- [ ] Gracefully handle sleep/power loss: checkpoint conversation to SD periodically.
+- [~] Move network/JSON work off the render thread if needed (libctru threads example); protect shared buffers with locks. *(Chat requests run on a worker with a private `AppState` snapshot; results are copied to the render thread after join. Model-list fetch remains synchronous.)*
+- [x] Avoid large `malloc`/`free` cycles; prefer preallocated pools and reuse. *(The network socket arena is statically allocated and aligned; app code has no explicit malloc/free cycles.)*
+- [x] Poll input during streaming so the app stays responsive and HOME button/applet rules are respected. *(The main loop keeps drawing and checking APT/input while the network worker receives data; B cancels the active request.)*
+- [~] Add watchdog timeouts for connect, first token, and inter-token stalls. *(15-second response-header timeout, 60-second first-data watchdog, and 30-second no-data watchdog; these track received bytes rather than parsed tokens.)*
+- [x] Gracefully handle sleep/power loss: checkpoint conversation to SD periodically. *(Text snapshot written through a temporary file every 30 seconds and on APT suspend/sleep/exit hooks; completed messages are also appended to chat.log.)*
 
 ## 8. Test plan
 
@@ -125,7 +125,7 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 
 ## 9. Packaging and docs
 
-- [x] Produce `3dsLLM.cia` (release, 178 MB New 3DS) in the Makefile; `.3dsx` is dev-only, not a release artifact. *(Build not validated on this machine: devkitPro not installed.)*
+- [x] Produce `3dsLLM.cia` (release, 178 MB New 3DS) in the Makefile; `.3dsx` is dev-only, not a release artifact. *(CIA and `.3dsx` builds succeed with the installed toolchain; hardware validation remains outstanding.)*
 - [~] Generate icon/banner with `bannertool`; validate SMDH. *(Assets/rules present; tool validation blocked: devkitPro not installed.)*
 - [x] Expand `README.md`:
   - [x] "New 3DS required for 178 MB build" warning and why.
