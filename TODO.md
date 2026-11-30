@@ -9,13 +9,13 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 ## 0. Scope and decisions
 
 - [x] Pick primary protocol: **OpenAI-compatible `/v1/chat/completions`** (works on all three servers; lowest implementation cost).
-- [x] Support targets and default ports (provider presets in settings):
+- [x] Support OpenAI-compatible targets using a user-entered `IP:port` address (no server-vendor selector in the app):
   - [x] Ollama: `http://<host>:11434/v1/chat/completions` (no API key needed locally; set `OLLAMA_HOST=0.0.0.0:11434`).
   - [x] LM Studio: `http://<host>:1234/v1/chat/completions` (enable "Serve on LAN" / API server).
   - [x] vLLM: `http://<host>:8000/v1/chat/completions` (`vllm serve <model> --host 0.0.0.0 --port 8000`; optional `--api-key`).
 - [x] Decide MVP feature set: single chat, streaming tokens, server/model selection, editable system prompt, save/load chat log. *(Single chat, server/model selection, editable system prompt, in-memory 5-chat history, SD chat log append, and best-effort stream handling implemented; hardware/live validation pending.)*
 - [x] Decide fallback matrix:
-  - [x] Primary: New 3DS only, CIA, `SystemModeExt: 178MB`, 804 MHz + L2 cache enabled.
+  - [x] Primary: New 3DS only, CIA, `SystemModeExt: 124MB`, 804 MHz + L2 cache enabled. *(Use the standard production allocation; 178MB is unnecessary for current fixed buffers and may reduce emulator compatibility.)*
   - [x] Secondary: none (user requested no Old 3DS fallback).
   - [x] Dev/fallback: none for release; `.3dsx` dev-only iteration target retained internally.
 
@@ -41,13 +41,13 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
   - [x] New 3DS: default 124 MB (APPMEMTYPE 6); **178 MB is APPMEMTYPE 7 / exheader Flag2 = 2 ("Dev1")**.
   - [x] Access to the larger region is granted **only when the extended header says so**.
   - [x] `.3dsx` under HBL cannot request it — all homebrew share the launcher's process/memory mode.
-- [x] Build CIA with `makerom` + RSF containing: *(Makefile/RSF configured; not built in this env because devkitPro is missing.)*
-  - [x] `SystemModeExt : 178MB` (New 3DS only; reject/fallback on Old 3DS).
+- [x] Build CIA with `makerom` + RSF containing: *(Built successfully with the installed devkitPro toolchain; CIA packaging now tracks RSF, banner, and icon changes.)*
+  - [x] `SystemModeExt : 124MB` (standard New 3DS production mode; reject/fallback on Old 3DS).
   - [x] `CpuSpeed : 804MHz`, `EnableL2Cache : true`, optionally `CanAccessCore2 : true`.
   - [x] Service access includes at least `http:C`, `soc:U`, `ssl:C`, plus UI/FS services (`apt:u`, `hid:USER`, `gsp:crt0`, `fs:USER` as needed).
   - [x] Valid unique Title ID / product code / SMDH icon and banner. *(Assets/RSF present; bannertool/makerom/hardware validation still required.)*
 - [x] Add a runtime model check with `APT_CheckNew3DS()` (libctru): show a clear "New 3DS required" message/warning instead of crashing on Old 3DS. *(Warning shown at startup; hard block/fallback build still optional.)*
-- [~] Budget memory explicitly (178 MB is the region, not all usable heap): *(Fixed buffers/caps used; full runtime audit on New 3DS still required.)*
+- [~] Budget memory explicitly (124 MB is the region, not all usable heap): *(Linked code/data/BSS is about 1.6 MB including the 1 MB socket arena; full runtime audit on New 3DS still required.)*
   - [ ] Reserve space for code/rodata/bss, stack, citro3d LINEAR/VRAM framebuffers, and httpc/socket buffers.
   - [x] Fixed-size arenas for: JSON token pool, response buffer, conversation history, UI text cache. *(Fixed-size arrays/buffers; no dynamic JSON token pool yet.)*
   - [x] Cap history and response buffers (e.g. 32–64 KB visible scrollback, optional SD-card log) to avoid unbounded growth during long generations. *(History capped to 5 in-memory, response fixed, SD chat log append added.)*
@@ -64,7 +64,7 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
   - [~] `httpcBeginRequest()` → `httpcGetResponseStatusCodeTimeout()` (non-blocking/timeout path, no infinite hangs). *(Polling/download loop with cancel/sleep; explicit timeout API/hard watchdog still needed.)*
   - [x] Error mapping for DNS/Wi-Fi down/timeout/4xx/5xx with readable on-screen messages. *(Basic mapping implemented; real-network validation pending.)*
 - [ ] Streaming path: poll `httpcGetDownloadSizeState()` and read newly available bytes with `httpcReceiveData()` / `httpcDownloadData()` into a small ring buffer; never block the UI thread for a whole response.
-- [x] Settings screen: host, port, provider preset, model name, API key (optional), system prompt, HTTPS toggle, stream toggle, max tokens, temperature, history.
+- [x] Settings screen: combined custom server `IP:port`, model name, API key (optional), system prompt, HTTPS toggle, stream toggle, max tokens, temperature, history.
 - [x] Security: default to LAN HTTP; document HTTPS caveats (3DS TLS/root-CA age, cert bundle), never hardcode real cloud keys.
 - [ ] Optional: vendor a tiny CA bundle for HTTPS and test with a local server; keep HTTP as the documented simple path.
 
@@ -96,13 +96,13 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 
 - [x] Top screen: scrolling conversation with word wrap, role labels, live token output while streaming. Never place editable controls here. *(Scrolling transcript/roles/wrap/header done; true token-by-token live render limited by blocking network loop.)*
 - [~] Bottom screen: compose area showing the draft prompt, a large **Type** button, and Send / Clear / Stop controls. Status (Wi-Fi, server, model, tokens/s, memory) is a thin footer here, not mixed into the transcript. *(Compose/buttons/status present; touch areas added; real tokens/s/memory metrics pending.)*
-- [x] Text input uses the **built-in `swkbd` system keyboard**, launched modally from the bottom screen:
-  - [x] Tap **Type** (or press A on the compose field) → `swkbdInit`/`swkbdSet...`/`swkbdInputText`.
-  - [~] While the applet is open, keep rendering the top-screen transcript; pause app input handling and the network read loop if the applet steals focus. *(swkbd modal used; hardware focus behavior unverified.)*
-  - [x] On submit, convert UTF-16 → UTF-8, replace the draft, return to bottom-screen controls, then Send on confirm.
-  - [x] Handle cancel/empty input without clearing the draft.
-- [x] Note: `swkbd` is an applet that owns the bottom screen while active, not a dockable widget — the "bottom half is the keyboard" behavior is achieved by making compose the bottom screen's only job and opening `swkbd` on demand.
-- [~] Fonts: default font is limited; add `mkbcfnt`-generated BCFNT if Unicode/CJK support is desired. *(JetBrains Mono TTF+script+RomFS path done; BCFNT conversion needs devkitPro tools.)*
+- [x] Text input uses an **in-app touch keyboard** drawn with Citro2D:
+  - [x] Tap **Type** or a settings row to open QWERTY/symbol keys with Shift, Space, Backspace, Clear, Cancel, and OK.
+  - [x] Keep rendering the input preview while polling touch/HOME/power events; do not call the system keyboard applet.
+  - [x] Bound input to the field's output buffer, then return to chat/settings on submit.
+  - [x] Handle cancel/empty input without clearing the existing draft or setting.
+- [x] Avoid dependence on the system `swkbd` applet. *(Azahar diagnostic shows its LLE keyboard title `000400300000c802` is missing from the emulated NAND immediately before the emulator service crash.)*
+- [x] Fonts: use the built-in blocky 3DS system font; no custom BCFNT asset is required.
 - [~] Touch + button navigation, "busy" spinner, cancel/stop generation button (drop the httpc context). *(Button+basic touch navigation and cancel flag implemented; spinner/true interruptible httpc context cancellation still limited.)*
 - [x] Persist config and chat logs under `sdmc:/3ds/3dsLLM/` with error handling for missing/unwritable SD. *(Config save/load + chat log append implemented; persistent history snapshots still in-memory only.)*
 
@@ -118,17 +118,17 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 
 - [~] Host-side harness: compare requests/responses against `curl` examples from Ollama/LM Studio/vLLM docs. *(Host unit tests added; live curl/backend matrix still pending in this env.)*
 - [ ] Citra: UI iteration, 3dsx build, mock server responses. *(Blocked: devkitPro/Citra not installed here.)*
-- [ ] Real New 3DS: CIA install via FBI, confirm 178 MB mode, Wi-Fi handshake, streaming, long conversation (memory leak check). *(Blocked: no hardware.)*
+- [ ] Real New 3DS: CIA install via FBI, confirm 124 MB mode, Wi-Fi handshake, streaming, long conversation (memory leak check). *(Blocked: no hardware.)*
 - [x] Real Old 3DS/2DS: confirm graceful "unsupported" message (if distributing fallback builds). *(No fallback build by request; app shows New 3DS-required warning at startup.)*
 - [ ] Test against all three backends: Ollama (LAN bind), LM Studio (server enabled), vLLM (host bind + optional API key). *(Blocked: no local servers/network test setup.)*
 - [~] Test failure cases: server offline, wrong port, model not loaded, 404/401, truncated SSE, very long prompt. *(Some error handling + host parser tests; live failure matrix pending.)*
 
 ## 9. Packaging and docs
 
-- [x] Produce `3dsLLM.cia` (release, 178 MB New 3DS) in the Makefile; `.3dsx` is dev-only, not a release artifact. *(CIA and `.3dsx` builds succeed with the installed toolchain; hardware validation remains outstanding.)*
-- [~] Generate icon/banner with `bannertool`; validate SMDH. *(Assets/rules present; tool validation blocked: devkitPro not installed.)*
+- [x] Produce `3dsLLM.cia` (release, 124 MB New 3DS) in the Makefile; `.3dsx` is dev-only, not a release artifact. *(CIA and `.3dsx` builds succeed with the installed toolchain; hardware validation remains outstanding.)*
+- [x] Generate icon/banner with `bannertool`; validate SMDH. *(CIA packaging completed successfully with the installed bannertool/makerom.)*
 - [x] Expand `README.md`:
-  - [x] "New 3DS required for 178 MB build" warning and why.
+  - [x] "New 3DS required for 124 MB CIA" warning and why.
   - [x] Server setup commands for Ollama / LM Studio / vLLM.
   - [x] How to install CIA (FBI), where config/logs live, controls.
   - [x] Troubleshooting: 2.4 GHz Wi-Fi, API server bind address, HTTPS/certs, model not loaded.

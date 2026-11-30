@@ -7,7 +7,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define NET_HEADER_TIMEOUT_NS (30ULL * 1000000000ULL)
+// libctru requires a page-aligned shared-memory upload buffer for POST/PUT.
+// Request history is capped below 48 KiB; reserve a page-aligned 64 KiB
+// shared upload buffer and reuse it across requests.
+#define HTTPC_POST_BUFFER_SIZE 0x10000
+
 static char g_http_buf[MAX_RESPONSE_LEN];
+static char g_request_buf[MAX_REQUEST_LEN] __attribute__((aligned(4)));
 static u8 g_soc_buffer[0x100000] __attribute__((aligned(0x1000)));
 static httpcContext *g_active_context;
 static u64 g_last_progress_ticks;
@@ -46,26 +53,53 @@ static bool http_post_json(AppState *app, const char *path, const char *json_bod
         httpcAddRequestHeaderField(&ctx, "Authorization", auth);
     }
 
-    ret = httpcAddPostDataRaw(&ctx, (u32 *)json_body, (u32)strlen(json_body));
-    if (ret != 0) { close_context(&ctx); app_set_error_code(app, "HTTP_POST", (uint32_t)ret, "post data failed"); return false; }
+    size_t json_len = strlen(json_body);
+    // httpcAddPostDataRaw accepts a u32 pointer. Keep the request buffer word
+    // aligned so the service IPC never receives an unaligned JSON pointer.
+    if (json_len == 0) {
+        close_context(&ctx);
+        app_set_error_code(app, "HTTP_POST", (uint32_t)json_len, "invalid request body length");
+        return false;
+    }
+    ret = httpcAddPostDataRaw(&ctx, (const u32 *)json_body, (u32)json_len);
+    if (ret != 0) {
+        close_context(&ctx);
+        app_set_error_code(app, "HTTP_POST_DATA", (uint32_t)ret, "could not attach JSON request body");
+        return false;
+    }
 
     ret = httpcBeginRequest(&ctx);
     if (ret != 0) { close_context(&ctx); app_set_error_code(app, "HTTP_BEGIN", (uint32_t)ret, "begin request failed"); return false; }
 
     u32 status = 0;
     __atomic_store_n(&g_last_progress_ticks, svcGetSystemTick(), __ATOMIC_RELEASE);
-    ret = httpcGetResponseStatusCodeTimeout(&ctx, &status, 15ULL * 1000000000ULL);
+    ret = httpcGetResponseStatusCodeTimeout(&ctx, &status, NET_HEADER_TIMEOUT_NS);
     if (ret != 0) {
         httpcCancelConnection(&ctx);
         close_context(&ctx);
-        app_set_error_code(app, "HTTP_HEADER", (uint32_t)ret, "response header timed out");
+        app_set_error_code(app, "HTTP_HEADER", (uint32_t)ret,
+                           "no chat response headers; check server IP:port and LAN access");
         return false;
     }
     if (status >= 400) { close_context(&ctx); app_set_error_code(app, "HTTP_STATUS", status, "server returned HTTP %lu", (unsigned long)status); return false; }
 
+    u32 content_size = 0;
+    ret = httpcGetDownloadSizeState(&ctx, NULL, &content_size);
+    if (ret != 0) {
+        close_context(&ctx);
+        app_set_error_code(app, "HTTP_BODY_SIZE", (uint32_t)ret, "could not inspect chat response body");
+        return false;
+    }
+    if (content_size >= resp_len) {
+        close_context(&ctx);
+        app_set_error_code(app, "HTTP_BODY_LIMIT", content_size, "chat response exceeds fixed response buffer");
+        return false;
+    }
+
     memset(resp, 0, resp_len);
     u8 *p = (u8 *)resp;
     size_t remaining = resp_len - 1;
+    size_t downloaded = 0;
     while (remaining > 0) {
         if (__atomic_load_n(&app->cancel_requested, __ATOMIC_ACQUIRE)) {
             httpcCancelConnection(&ctx);
@@ -78,15 +112,28 @@ static bool http_post_json(AppState *app, const char *path, const char *json_bod
         if (r > 0) {
             p += r;
             remaining -= r;
+            downloaded += r;
             *p = '\0';
             __atomic_store_n(&g_last_progress_ticks, svcGetSystemTick(), __ATOMIC_RELEASE);
         }
-        if (stream_mode && strstr(resp, "data: [DONE]")) break;
-        if (ret != (s32)HTTPC_RESULTCODE_DOWNLOADPENDING && ret != 0) break;
+        if (stream_mode && strstr(resp, "data: [DONE]")) { ret = 0; break; }
+        if (ret == 0) break;
+        if (ret != (s32)HTTPC_RESULTCODE_DOWNLOADPENDING) break;
+        if (content_size > 0 && downloaded >= content_size) { ret = 0; break; }
+        if (remaining == 0) break;
         if (r == 0) svcSleepThread(10000000ULL);
     }
+    bool response_too_large = remaining == 0 && ret == (s32)HTTPC_RESULTCODE_DOWNLOADPENDING;
     *p = '\0';
     close_context(&ctx);
+    if (ret != 0 && ret != (s32)HTTPC_RESULTCODE_DOWNLOADPENDING) {
+        app_set_error_code(app, "HTTP_POST_READ", (uint32_t)ret, "could not read chat response body");
+        return false;
+    }
+    if (response_too_large) {
+        app_set_error_code(app, "HTTP_BODY_LIMIT", (uint32_t)downloaded, "chat response exceeds fixed response buffer");
+        return false;
+    }
     return true;
 }
 
@@ -101,6 +148,7 @@ static bool http_get_text(AppState *app, const char *path, char *resp, size_t re
         app_set_error_code(app, "HTTP_GET", (uint32_t)ret, "http get open failed");
         return false;
     }
+    __atomic_store_n(&g_active_context, &ctx, __ATOMIC_RELEASE);
     httpcAddRequestHeaderField(&ctx, "User-Agent", "3dsLLM/0.1");
     if (app->config.api_key[0]) {
         char auth[192];
@@ -110,30 +158,72 @@ static bool http_get_text(AppState *app, const char *path, char *resp, size_t re
 
     ret = httpcBeginRequest(&ctx);
     if (ret != 0) {
-        httpcCloseContext(&ctx);
+        close_context(&ctx);
         app_set_error_code(app, "HTTP_GET_BEGIN", (uint32_t)ret, "begin model request failed");
         return false;
     }
     u32 status = 0;
-    httpcGetResponseStatusCode(&ctx, &status);
+    __atomic_store_n(&g_last_progress_ticks, svcGetSystemTick(), __ATOMIC_RELEASE);
+    ret = httpcGetResponseStatusCodeTimeout(&ctx, &status, NET_HEADER_TIMEOUT_NS);
+    if (ret != 0) {
+        httpcCancelConnection(&ctx);
+        close_context(&ctx);
+        app_set_error_code(app, "HTTP_GET_HEADER", (uint32_t)ret,
+                           "no /v1/models headers; check IP:port and LM Studio LAN server");
+        return false;
+    }
     if (status >= 400) {
-        httpcCloseContext(&ctx);
+        close_context(&ctx);
         app_set_error_code(app, "HTTP_STATUS", status, "server returned HTTP %lu", (unsigned long)status);
+        return false;
+    }
+
+    u32 content_size = 0;
+    ret = httpcGetDownloadSizeState(&ctx, NULL, &content_size);
+    if (ret != 0) {
+        close_context(&ctx);
+        app_set_error_code(app, "HTTP_GET_SIZE", (uint32_t)ret, "could not inspect /v1/models response body");
+        return false;
+    }
+    if (content_size >= resp_len) {
+        close_context(&ctx);
+        app_set_error_code(app, "HTTP_GET_LIMIT", content_size, "/v1/models response exceeds fixed buffer");
         return false;
     }
 
     u8 *p = (u8 *)resp;
     size_t remaining = resp_len - 1;
+    size_t downloaded = 0;
     while (remaining > 0) {
+        if (__atomic_load_n(&app->cancel_requested, __ATOMIC_ACQUIRE)) {
+            httpcCancelConnection(&ctx);
+            close_context(&ctx);
+            app_set_error_code(app, "HTTP_CANCEL", 0, "model discovery cancelled");
+            return false;
+        }
         u32 r = 0;
         ret = httpcDownloadData(&ctx, p, (u32)((remaining > 4096) ? 4096 : remaining), &r);
         p += r;
         remaining -= r;
-        if (ret != (s32)HTTPC_RESULTCODE_DOWNLOADPENDING && ret != 0) break;
-        if (r == 0) break;
+        downloaded += r;
+        if (r > 0) __atomic_store_n(&g_last_progress_ticks, svcGetSystemTick(), __ATOMIC_RELEASE);
+        if (ret == 0) break;
+        if (ret != (s32)HTTPC_RESULTCODE_DOWNLOADPENDING) break;
+        if (content_size > 0 && downloaded >= content_size) { ret = 0; break; }
+        if (remaining == 0) break;
+        if (r == 0) svcSleepThread(10000000ULL);
     }
+    bool response_too_large = remaining == 0 && ret == (s32)HTTPC_RESULTCODE_DOWNLOADPENDING;
     *p = '\0';
-    httpcCloseContext(&ctx);
+    close_context(&ctx);
+    if (ret != 0 && ret != (s32)HTTPC_RESULTCODE_DOWNLOADPENDING) {
+        app_set_error_code(app, "HTTP_GET_READ", (uint32_t)ret, "could not read model response");
+        return false;
+    }
+    if (response_too_large) {
+        app_set_error_code(app, "HTTP_GET_LIMIT", (uint32_t)downloaded, "/v1/models response exceeds fixed buffer");
+        return false;
+    }
     return true;
 }
 
@@ -143,7 +233,7 @@ bool net_init(AppState *app) {
         app_set_error_code(app, "SOC_INIT", (uint32_t)ret, "socket service init failed");
         return false;
     }
-    ret = httpcInit(0);
+    ret = httpcInit(HTTPC_POST_BUFFER_SIZE);
     if (ret != 0) {
         socExit();
         app_set_error_code(app, "HTTPC_INIT", (uint32_t)ret, "HTTP service init failed");
@@ -170,24 +260,23 @@ bool net_fetch_models(AppState *app, char out_models[][MAX_MODEL_LEN], size_t ma
 }
 
 bool net_chat_completion(AppState *app) {
-    char body[MAX_REQUEST_LEN];
-    int body_len = llm_build_chat_request(app, app->draft, body, sizeof(body));
-    if (body_len < 0 || (size_t)body_len >= sizeof(body)) {
+    int body_len = llm_build_chat_request(app, app->draft, g_request_buf, sizeof(g_request_buf));
+    if (body_len < 0 || (size_t)body_len >= sizeof(g_request_buf)) {
         app_set_error_code(app, "REQ_SIZE", (uint32_t)body_len, "request exceeds fixed buffer");
         return false;
     }
 
     app_set_status(app, "sending...");
     if (app->config.stream) {
-        bool ok = http_post_json(app, "/v1/chat/completions", body, g_http_buf, sizeof(g_http_buf), true);
+        bool ok = http_post_json(app, "/v1/chat/completions", g_request_buf, g_http_buf, sizeof(g_http_buf), true);
         if (!ok) return false;
         bool sdone = false;
         char content[MAX_MESSAGE_LEN];
         llm_sse_extract_content(g_http_buf, content, sizeof(content), &sdone);
+        llm_strip_non_ascii(content);
         LlmResponse resp;
         memset(&resp, 0, sizeof(resp));
         llm_parse_chat_response(g_http_buf, &resp); // captures model/error if present
-        if (resp.model[0]) snprintf(app->loaded_model, sizeof(app->loaded_model), "%s", resp.model);
         if (content[0]) app_push_message(app, ROLE_ASSISTANT, content);
         else if (resp.content[0]) app_push_message(app, ROLE_ASSISTANT, resp.content);
         else { app_push_message(app, ROLE_ASSISTANT, "(empty stream response)"); app_set_status(app, "parse error"); return false; }
@@ -195,21 +284,23 @@ bool net_chat_completion(AppState *app) {
         return true;
     }
 
-    if (!http_post_json(app, "/v1/chat/completions", body, g_http_buf, sizeof(g_http_buf), false)) {
+    if (!http_post_json(app, "/v1/chat/completions", g_request_buf, g_http_buf, sizeof(g_http_buf), false)) {
         return false;
     }
 
     LlmResponse resp;
     bool ok = llm_parse_chat_response(g_http_buf, &resp);
-    if (resp.model[0]) snprintf(app->loaded_model, sizeof(app->loaded_model), "%s", resp.model);
+    llm_strip_non_ascii(resp.content);
 
     if (!ok || resp.content[0] == '\0') {
         char msg[MAX_MESSAGE_LEN];
         if (resp.error[0]) snprintf(msg, sizeof(msg), "error: %s", resp.error);
-        else snprintf(msg, sizeof(msg), "(no content parsed)\n%.120s", g_http_buf);
+        else snprintf(msg, sizeof(msg), "The model returned no readable assistant text.");
+        if (!resp.error[0])
+            app_set_error_code(app, "LLM_RESPONSE", 0, "chat response had no assistant content field");
         app_push_message(app, ROLE_ASSISTANT, msg);
-        app_set_status(app, ok ? "done" : "parse error");
-        return ok;
+        app_set_status(app, "response parse error");
+        return false;
     }
 
     app_push_message(app, ROLE_ASSISTANT, resp.content);

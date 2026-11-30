@@ -2,6 +2,11 @@
 .SUFFIXES:
 #---------------------------------------------------------------------------------
 
+ifeq ($(MAKECMDGOALS),test)
+.PHONY: test
+test:
+	@$(MAKE) -C tests
+else
 ifeq ($(strip $(DEVKITARM)),)
 $(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>devkitARM")
 endif
@@ -15,10 +20,10 @@ include $(DEVKITARM)/3ds_rules
 TARGET          := 3dsLLM
 BUILD           := build
 SOURCES         := source
-DATA            :=
+DATA            := assets
 INCLUDES        := include
 GRAPHICS        :=
-ROMFS           := romfs
+ROMFS           :=
 
 APP_TITLE       := 3dsLLM
 APP_DESCRIPTION := Ollama/LM Studio/vLLM client for New 3DS
@@ -29,6 +34,7 @@ ICON            := resources/icon.png
 RSF             := resources/3dsLLM.rsf
 BANNER_IMAGE    := resources/banner.png
 BANNER_AUDIO    := resources/banner.wav
+TEX3DS          ?= tex3ds
 BANNERTOOL      ?= bannertool
 MAKEROM         ?= makerom
 
@@ -121,13 +127,17 @@ ifneq ($(ROMFS),)
 	export _3DSXFLAGS += --romfs=$(CURDIR)/$(ROMFS)
 endif
 
-.PHONY: all 3dsx cia clean dist 3dslink citra font test
+.PHONY: all 3dsx cia clean dist 3dslink citra test
 
 #---------------------------------------------------------------------------------
 all: cia
 
-3dsx: $(BUILD) $(DEPSDIR)
+3dsx: $(BUILD) $(DEPSDIR) $(DATA)/3dsLLM_logo.t3x
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
+
+$(DATA)/3dsLLM_logo.t3x: resources/wordmark.png
+	@mkdir -p $(DATA)
+	@$(TEX3DS) -f rgba8 -o $@ $<
 
 $(BUILD):
 	@mkdir -p $@
@@ -157,10 +167,6 @@ citra: 3dsx
 	citra-qt $(TARGET).3dsx
 
 #---------------------------------------------------------------------------------
-font:
-	@bash tools/fetch-font.sh
-
-#---------------------------------------------------------------------------------
 test:
 	@$(MAKE) -C tests
 
@@ -169,7 +175,7 @@ test:
 #---------------------------------------------------------------------------------
 cia: $(TARGET).cia
 
-$(TARGET).cia: $(OUTPUT).elf $(OUTPUT).smdh $(BANNER_IMAGE)
+$(TARGET).cia: 3dsx $(OUTPUT).elf $(OUTPUT).smdh $(RSF) $(BANNER_IMAGE) $(BANNER_AUDIO) $(APP_ICON)
 	@echo "building CIA..."
 	@$(BANNERTOOL) makebanner -i $(BANNER_IMAGE) -a $(BANNER_AUDIO) -o $(BUILD)/banner.bnr
 	@$(BANNERTOOL) makesmdh -s "$(APP_TITLE)" -l "$(APP_DESCRIPTION)" -p "$(APP_AUTHOR)" -i $(APP_ICON) -o $(BUILD)/icon.icn
@@ -216,3 +222,4 @@ $(OUTPUT).elf	:	$(OFILES)
 #---------------------------------------------------------------------------------------
 endif
 #---------------------------------------------------------------------------------------
+endif

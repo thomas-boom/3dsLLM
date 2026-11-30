@@ -99,7 +99,7 @@ static int jsmn_parse_primitive(jsmn_parser *parser, const char *js,
                                 const size_t num_tokens) {
   jsmntok_t *token;
   int start = parser->pos;
-  for (; parser->pos < (int)len && js[parser->pos] != '\0'; parser->pos++) {
+  for (; parser->pos < (unsigned int)len && js[parser->pos] != '\0'; parser->pos++) {
     switch (js[parser->pos]) {
 #ifndef JSMN_STRICT
     case ':':
@@ -148,7 +148,7 @@ static int jsmn_parse_string(jsmn_parser *parser, const char *js,
   jsmntok_t *token;
   int start = parser->pos;
   parser->pos++;
-  for (; parser->pos < (int)len && js[parser->pos] != '\0'; parser->pos++) {
+  for (; parser->pos < (unsigned int)len && js[parser->pos] != '\0'; parser->pos++) {
     char c = js[parser->pos];
     if (c == '\"') {
       if (tokens == NULL) return 0;
@@ -163,7 +163,7 @@ static int jsmn_parse_string(jsmn_parser *parser, const char *js,
 #endif
       return 0;
     }
-    if (c == '\\' && parser->pos + 1 < (int)len) {
+    if (c == '\\' && parser->pos + 1 < (unsigned int)len) {
       int i;
       parser->pos++;
       switch (js[parser->pos]) {
@@ -178,7 +178,7 @@ static int jsmn_parse_string(jsmn_parser *parser, const char *js,
         break;
       case 'u':
         parser->pos++;
-        for (i = 0; i < 4 && parser->pos < (int)len && js[parser->pos] != '\0'; i++) {
+        for (i = 0; i < 4 && parser->pos < (unsigned int)len && js[parser->pos] != '\0'; i++) {
           if (!((js[parser->pos] >= 48 && js[parser->pos] <= 57) ||
                 (js[parser->pos] >= 65 && js[parser->pos] <= 70) ||
                 (js[parser->pos] >= 97 && js[parser->pos] <= 102))) {
@@ -206,7 +206,7 @@ JSMN_API int jsmn_parse(jsmn_parser *parser, const char *js, const size_t len,
   jsmntok_t *token;
   int count = parser->toknext;
 
-  for (; parser->pos < (int)len && js[parser->pos] != '\0'; parser->pos++) {
+  for (; parser->pos < (unsigned int)len && js[parser->pos] != '\0'; parser->pos++) {
     char c;
     jsmntype_t type;
     c = js[parser->pos];

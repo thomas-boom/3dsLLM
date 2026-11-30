@@ -13,3 +13,5 @@ Covers:
 - SSE `data:` / `[DONE]` extraction helper
 - Conversation history ring behavior
 - Config save/load roundtrip (using temp paths)
+- `IP:port` validation (including invalid/missing/out-of-range ports)
+- Preflight checker model listing and bounded chat smoke request against mocked HTTP responses

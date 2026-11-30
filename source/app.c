@@ -26,15 +26,10 @@ uint16_t provider_default_port(ProviderKind kind) {
 void app_state_init(AppState *state) {
     memset(state, 0, sizeof(*state));
     state->config.provider = PROVIDER_OLLAMA;
-    snprintf(state->config.host, sizeof(state->config.host), "192.168.1.50");
     state->config.port = provider_default_port(PROVIDER_OLLAMA);
-    snprintf(state->config.model, sizeof(state->config.model), "llama3.2:latest");
-    snprintf(state->loaded_model, sizeof(state->loaded_model), "unknown");
-    snprintf(state->config.system_prompt, sizeof(state->config.system_prompt),
-             "You are a helpful assistant running on a Nintendo 3DS client.");
     state->config.stream = false;
     state->config.use_https = false;
-    state->config.max_tokens = 256;
+    state->config.max_tokens = 128;
     state->config.temperature = 0.7f;
     state->settings_open = false;
     state->settings_index = 0;
@@ -121,6 +116,7 @@ static const char *role_name(ChatRole role) {
 }
 
 void app_push_message(AppState *state, ChatRole role, const char *text) {
+    state->conversation_scroll = 0;
     if (state->message_count < MAX_MESSAGES) {
         state->messages[state->message_count].role = role;
         snprintf(state->messages[state->message_count].text, MAX_MESSAGE_LEN, "%s", text);
@@ -136,6 +132,7 @@ void app_push_message(AppState *state, ChatRole role, const char *text) {
 
 void app_append_to_last(AppState *state, const char *text) {
     if (state->message_count == 0) return;
+    state->conversation_scroll = 0;
     ChatMessage *m = &state->messages[state->message_count - 1];
     size_t cur = strnlen(m->text, MAX_MESSAGE_LEN - 1);
     strncat(m->text, text, MAX_MESSAGE_LEN - 1 - cur);
@@ -167,6 +164,7 @@ void app_history_load(AppState *state, size_t index) {
     memset(state->messages, 0, sizeof(state->messages));
     memcpy(state->messages, snap->messages, sizeof(ChatMessage) * snap->message_count);
     state->message_count = snap->message_count;
+    state->conversation_scroll = 0;
     state->history_open = false;
     state->needs_redraw = true;
     app_set_status(state, "loaded history %u", (unsigned)(index + 1));

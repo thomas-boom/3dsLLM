@@ -7,6 +7,7 @@ CFG_DEFS := -DAPP_CONFIG_DIR_PATH='"/tmp/3dsllm-test-cfg"' -DAPP_CONFIG_FILE_PAT
 all: test_llm test_config
 	./test_llm
 	./test_config
+	python3 test_server_check.py
 
 test_llm: $(SRC_LLM)
 	$(CC) $(CFLAGS) -o $@ $(SRC_LLM)

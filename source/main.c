@@ -22,6 +22,7 @@ typedef struct {
 static AppState app;
 static Ui ui;
 static NetworkJob network_job;
+static ChatMessage history_selection_buffer[MAX_MESSAGES];
 static aptHookCookie checkpoint_hook;
 static bool network_ready;
 
@@ -56,6 +57,7 @@ static bool start_chat_request(AppState *state) {
         return false;
     }
     network_job.running = true;
+    state->thinking = true;
     app_set_status(state, "connecting...");
     return true;
 }
@@ -65,6 +67,7 @@ static void finish_chat_request(AppState *state) {
     threadFree(network_job.thread);
     network_job.thread = NULL;
     network_job.running = false;
+    state->thinking = false;
 
     AppState *result = &network_job.worker_state;
     if (network_job.models_request) {
@@ -84,7 +87,9 @@ static void finish_chat_request(AppState *state) {
             state->error_line[0] = '\0';
             app_set_status(state, "discovered %u models", (unsigned)state->available_model_count);
         } else {
-            if (result->error_line[0]) {
+            if (network_job.watchdog_fired) {
+                app_set_error_code(state, "NET_WATCHDOG", 60, "model discovery timed out");
+            } else if (result->error_line[0]) {
                 snprintf(state->error_line, sizeof(state->error_line), "%s", result->error_line);
                 snprintf(state->error_code, sizeof(state->error_code), "%s", result->error_code);
                 state->error_value = result->error_value;
@@ -100,6 +105,7 @@ static void finish_chat_request(AppState *state) {
     if (result->message_count > 0) {
         ChatMessage *last = &result->messages[result->message_count - 1];
         if (last->role == ROLE_ASSISTANT) {
+            state->conversation_scroll = 0;
             if (state->message_count < MAX_MESSAGES) {
                 state->messages[state->message_count++] = *last;
             } else {
@@ -109,15 +115,13 @@ static void finish_chat_request(AppState *state) {
             }
         }
     }
-    if (result->loaded_model[0])
-        snprintf(state->loaded_model, sizeof(state->loaded_model), "%s", result->loaded_model);
     if (result->error_line[0])
         snprintf(state->error_line, sizeof(state->error_line), "%s", result->error_line);
     if (result->error_code[0])
         snprintf(state->error_code, sizeof(state->error_code), "%s", result->error_code);
     state->error_value = result->error_value;
     if (network_job.watchdog_fired) {
-        app_set_error(state, "request timed out");
+        app_set_error_code(state, "NET_WATCHDOG", 60, "request timed out");
         app_set_status(state, "network watchdog stopped request");
     } else {
         snprintf(state->status_line, sizeof(state->status_line), "%s", result->status_line);
@@ -160,6 +164,7 @@ static bool discover_models(AppState *app, bool open_picker) {
         return false;
     }
     network_job.running = true;
+    app->thinking = false;
     app_set_status(app, "discovering models...");
     return true;
 }
@@ -207,7 +212,7 @@ static void do_send(AppState *app) {
 static void edit_draft(AppState *app) {
     char out[MAX_DRAFT_LEN];
     snprintf(out, sizeof(out), "%s", app->draft);
-    if (ui_prompt_text("Type prompt", out, out, sizeof(out))) {
+    if (ui_prompt_text(&ui, "Type prompt", out, out, sizeof(out))) {
         snprintf(app->draft, sizeof(app->draft), "%s", out);
         app->needs_redraw = true;
     }
@@ -217,16 +222,41 @@ static void clear_chat(AppState *app) {
     if (app->message_count > 0) app_history_save_current(app);
     memset(app->messages, 0, sizeof(app->messages));
     app->message_count = 0;
+    app->conversation_scroll = 0;
     app->draft[0] = '\0';
     app_set_status(app, "new chat");
 }
 
-static void do_edit_host(AppState *app) {
-    char tmp[MAX_HOST_LEN];
-    snprintf(tmp, sizeof(tmp), "%s", app->config.host);
-    if (ui_prompt_text("Server host/IP", tmp, tmp, sizeof(tmp))) {
-        if (!llm_validate_host(tmp)) { app_set_error(app, "invalid host"); return; }
-        snprintf(app->config.host, sizeof(app->config.host), "%s", tmp);
+static void select_history(AppState *app, size_t index) {
+    if (index >= app->history_count) return;
+    const ConversationSnapshot *selected = &app->history[index];
+    size_t selected_count = selected->message_count;
+    if (selected_count > MAX_MESSAGES) selected_count = MAX_MESSAGES;
+    memcpy(history_selection_buffer, selected->messages, sizeof(ChatMessage) * selected_count);
+    if (app->message_count > 0) app_history_save_current(app);
+    memset(app->messages, 0, sizeof(app->messages));
+    app->message_count = selected_count;
+    memcpy(app->messages, history_selection_buffer, sizeof(ChatMessage) * app->message_count);
+    app->conversation_scroll = 0;
+    app->history_open = false;
+    app_set_status(app, "loaded conversation");
+}
+
+static void do_edit_server(AppState *app) {
+    char tmp[MAX_HOST_LEN + 8];
+    char host[MAX_HOST_LEN];
+    uint16_t port;
+    if (app->config.host[0])
+        snprintf(tmp, sizeof(tmp), "%s:%u", app->config.host, (unsigned)app->config.port);
+    else
+        tmp[0] = '\0';
+    if (ui_prompt_text(&ui, "Use IP:port, e.g. 192.168.1.20:11434", tmp, tmp, sizeof(tmp))) {
+        if (!llm_parse_server_address(tmp, host, sizeof(host), &port)) {
+            app_set_error(app, "enter IP:port, e.g. 192.168.1.20:11434");
+            return;
+        }
+        snprintf(app->config.host, sizeof(app->config.host), "%s", host);
+        app->config.port = port;
         config_save(app);
         discover_models(app, true);
     }
@@ -235,7 +265,7 @@ static void do_edit_host(AppState *app) {
 static void do_edit_model(AppState *app) {
     char tmp[MAX_MODEL_LEN];
     snprintf(tmp, sizeof(tmp), "%s", app->config.model);
-    if (ui_prompt_text("Model name (blank=fetch list)", tmp, tmp, sizeof(tmp))) {
+    if (ui_prompt_text(&ui, "Model name (blank=fetch list)", tmp, tmp, sizeof(tmp))) {
         if (tmp[0] == '\0') { app_set_error(app, "model is empty"); return; }
         if (!llm_validate_model_name(tmp)) { app_set_error(app, "invalid model name"); return; }
         snprintf(app->config.model, sizeof(app->config.model), "%s", tmp);
@@ -244,13 +274,6 @@ static void do_edit_model(AppState *app) {
         app->settings_open = app->model_return_to_settings;
         app_set_status(app, "model updated");
     }
-}
-
-static void do_cycle_provider(AppState *app) {
-    app->config.provider = (ProviderKind)((app->config.provider + 1) % PROVIDER_COUNT);
-    app->config.port = provider_default_port(app->config.provider);
-    config_save(app);
-    discover_models(app, true);
 }
 
 static void open_history(AppState *app) {
@@ -262,77 +285,71 @@ static void open_history(AppState *app) {
 static void settings_edit(AppState *app) {
     switch (app->settings_index) {
         case 0:
-            do_cycle_provider(app);
+            do_edit_server(app);
             break;
         case 1:
-            do_edit_host(app);
-            break;
-        case 2: {
-            int port = app->config.port;
-            if (ui_prompt_int("Port (1-65535)", port, 1, 65535, &port)) {
-                app->config.port = (uint16_t)port;
-                config_save(app);
-                discover_models(app, true);
-            }
-            break;
-        }
-        case 3:
             open_model_picker(app);
             break;
-        case 4: {
+        case 2: {
             char tmp[MAX_API_KEY_LEN];
             snprintf(tmp, sizeof(tmp), "%s", app->config.api_key);
-            if (ui_prompt_text("API key (optional)", tmp, tmp, sizeof(tmp))) {
+            if (ui_prompt_text(&ui, "API key (optional)", tmp, tmp, sizeof(tmp))) {
                 snprintf(app->config.api_key, sizeof(app->config.api_key), "%s", tmp);
                 config_save(app);
                 app_set_status(app, "api key updated");
             }
             break;
         }
-        case 5: {
+        case 3: {
             char tmp[MAX_SYSTEM_PROMPT_LEN];
             snprintf(tmp, sizeof(tmp), "%s", app->config.system_prompt);
-            if (ui_prompt_text("System prompt", tmp, tmp, sizeof(tmp))) {
+            if (ui_prompt_text(&ui, "System prompt", tmp, tmp, sizeof(tmp))) {
                 snprintf(app->config.system_prompt, sizeof(app->config.system_prompt), "%s", tmp);
                 config_save(app);
                 app_set_status(app, "system prompt updated");
             }
             break;
         }
-        case 6:
+        case 4:
             app->config.stream = !app->config.stream;
             config_save(app);
             app_set_status(app, "stream: %s", app->config.stream ? "on" : "off");
             break;
-        case 7:
+        case 5:
             app->config.use_https = !app->config.use_https;
             config_save(app);
             app_set_status(app, "HTTPS: %s (may need certs)", app->config.use_https ? "on" : "off");
             break;
-        case 8: {
+        case 6: {
             int v = app->config.max_tokens;
-            if (ui_prompt_int("Max tokens (16-2048)", v, 16, 2048, &v)) {
+            if (ui_prompt_int(&ui, "Max tokens (16-2048)", v, 16, 2048, &v)) {
                 app->config.max_tokens = v;
                 config_save(app);
                 app_set_status(app, "max tokens updated");
             }
             break;
         }
-        case 9: {
+        case 7: {
             float t = app->config.temperature;
-            if (ui_prompt_float("Temperature (0.0-2.0)", t, 0.0f, 2.0f, &t)) {
+            if (ui_prompt_float(&ui, "Temperature (0.0-2.0)", t, 0.0f, 2.0f, &t)) {
                 app->config.temperature = t;
                 config_save(app);
                 app_set_status(app, "temperature updated");
             }
             break;
         }
-        case 10:
+        case 8:
             app->settings_open = false;
+            app->about_open = false;
             open_history(app);
             break;
-        case 11:
+        case 9:
+            app->about_open = true;
+            app_set_status(app, "about 3dsLLM");
+            break;
+        case 10:
             app->settings_open = false;
+            app->about_open = false;
             app_set_status(app, "settings closed");
             break;
         default:
@@ -343,7 +360,6 @@ static void settings_edit(AppState *app) {
 int main(int argc, char *argv[]) {
     (void)argc; (void)argv;
     app_state_init(&app);
-    romfsInit();
     if (!ui_init(&ui)) {
         return 1;
     }
@@ -356,7 +372,7 @@ int main(int argc, char *argv[]) {
     gspWaitForVBlank();
 
     if (!is_new_3ds()) {
-        app_push_message(&app, ROLE_STATUS, "Warning: New 3DS required for 178MB extended memory CIA mode. Continuing in limited mode.");
+        app_push_message(&app, ROLE_STATUS, "Warning: This CIA targets New 3DS 124MB mode. Continuing in limited mode.");
     }
 
     ui_draw_splash(&ui, "Starting network...", 72);
@@ -367,7 +383,6 @@ int main(int argc, char *argv[]) {
         app_set_error(&app, "net init failed - Wi-Fi off?");
     }
 
-    app_push_message(&app, ROLE_STATUS, "3dsLLM ready. SELECT=settings, DRight=history, A=type, Y=send.");
     app_set_status(&app, net_ok ? "net ready" : "offline");
     ui_draw_splash(&ui, "Ready", 100);
     for (int i = 0; i < 24 && aptMainLoop(); i++) gspWaitForVBlank();
@@ -417,10 +432,17 @@ int main(int argc, char *argv[]) {
         }
 
         if (network_job.running) {
+            bool touch_model_back = network_job.models_request && touched &&
+                                    touch.px >= 218 && touch.py >= 197 && touch.py < 222;
             if ((kDown & KEY_B) ||
-                (touched && touch.px >= 242 && touch.px < 312 && touch.py >= 124 && touch.py < 152)) {
+                (touched && touch.px >= 216 && touch.px < 312 && touch.py >= 124 && touch.py < 152) ||
+                touch_model_back) {
                 __atomic_store_n(&network_job.worker_state.cancel_requested, true, __ATOMIC_RELEASE);
                 net_cancel_active();
+                if (touch_model_back) {
+                    app.models_open = false;
+                    app.settings_open = app.model_return_to_settings;
+                }
                 app_set_status(&app, "stopping request...");
             }
             ui_draw(&ui, &app);
@@ -428,12 +450,18 @@ int main(int argc, char *argv[]) {
         }
 
         if (app.settings_open) {
+            if (app.about_open) {
+                if (kDown & (KEY_A | KEY_B | KEY_SELECT)) app.about_open = false;
+                if (touched && touch.py >= 190 && touch.px >= 210) app.about_open = false;
+                ui_draw(&ui, &app);
+                continue;
+            }
             if (app.models_open) {
                 if (app.available_model_count > 0) {
                     if (kDown & KEY_DOWN) app.model_index = (app.model_index + 1) % (int)app.available_model_count;
                     if (kDown & KEY_UP) app.model_index = (app.model_index + (int)app.available_model_count - 1) % (int)app.available_model_count;
-                    if (app->model_index < app->model_scroll) app->model_scroll = app->model_index;
-                    if (app->model_index >= app->model_scroll + 6) app->model_scroll = app->model_index - 5;
+                    if (app.model_index < app.model_scroll) app.model_scroll = app.model_index;
+                    if (app.model_index >= app.model_scroll + 6) app.model_scroll = app.model_index - 5;
                     if (kDown & KEY_A) choose_model(&app, app.model_index);
                 }
                 if (touched && touch.py >= 27 && touch.py < 190 && app.available_model_count > 0) {
@@ -442,12 +470,17 @@ int main(int argc, char *argv[]) {
                     if (row >= 0 && row < 6 && (size_t)index < app.available_model_count)
                         choose_model(&app, index);
                 } else if (touched && touch.py >= 197 && touch.py < 222) {
-                    if (touch.px < 160) discover_models(&app, true);
-                    else do_edit_model(&app);
+                    if (touch.px < 108) discover_models(&app, true);
+                    else if (touch.px < 214) do_edit_model(&app);
+                    else {
+                        app.models_open = false;
+                        app.settings_open = app.model_return_to_settings;
+                    }
                 }
                 if (kDown & KEY_Y) do_edit_model(&app);
                 if (kDown & KEY_B) {
                     app.models_open = false;
+                    app.settings_open = app.model_return_to_settings;
                     app_set_status(&app, "model selection closed");
                 }
                 ui_draw(&ui, &app);
@@ -471,6 +504,7 @@ int main(int argc, char *argv[]) {
             }
             if (kDown & KEY_B || kDown & KEY_SELECT) {
                 app.settings_open = false;
+                app.about_open = false;
                 app_set_status(&app, "settings closed");
             }
             ui_draw(&ui, &app);
@@ -488,17 +522,19 @@ int main(int argc, char *argv[]) {
                     app.needs_redraw = true;
                 }
                 if (kDown & KEY_A) {
-                    if (app.message_count > 0) app_history_save_current(&app);
-                    app_history_load(&app, (size_t)app.history_index);
+                    select_history(&app, (size_t)app.history_index);
                 }
                 if (touched && touch.py >= 28 && touch.py < 204) {
                     int index = (touch.py - 28) / 34;
                     if (index >= 0 && (size_t)index < app.history_count) {
                         app.history_index = index;
-                        if (app.message_count > 0) app_history_save_current(&app);
-                        app_history_load(&app, (size_t)index);
+                        select_history(&app, (size_t)index);
                     }
                 }
+            }
+            if (touched && touch.py >= 197 && touch.py < 222 && touch.px >= 220) {
+                app.history_open = false;
+                app_set_status(&app, "history closed");
             }
             if (kDown & KEY_B) {
                 app.history_open = false;
@@ -524,36 +560,38 @@ int main(int argc, char *argv[]) {
         }
 
         if (touched) {
-            if ((touch.py >= 28 && touch.py < 114) ||
-                (touch.py >= 124 && touch.py < 152 && touch.px < 80)) {
+            if (touch.py >= 28 && touch.py < 114) {
                 edit_draft(&app);
-            } else if (touch.py >= 124 && touch.py < 152 && touch.px >= 86 && touch.px < 158) {
+            } else if (touch.py >= 124 && touch.py < 152 && touch.px >= 8 && touch.px < 104) {
                 do_send(&app);
-            } else if (touch.py >= 124 && touch.py < 152 && touch.px >= 164 && touch.px < 236) {
+            } else if (touch.py >= 124 && touch.py < 152 && touch.px >= 112 && touch.px < 208) {
                 clear_chat(&app);
-            } else if (touch.py >= 124 && touch.py < 152 && touch.px >= 242 && touch.px < 312) {
+            } else if (touch.py >= 124 && touch.py < 152 && touch.px >= 216 && touch.px < 312) {
                 app.cancel_requested = true;
                 app_set_status(&app, "cancel requested");
-            } else if (touch.py >= 156 && touch.py < 184 && touch.px < 80) {
+            } else if (touch.py >= 156 && touch.py < 184 && touch.px < 156) {
                 open_model_picker(&app);
-            } else if (touch.py >= 156 && touch.py < 184 && touch.px >= 86 && touch.px < 158) {
-                do_edit_host(&app);
-            } else if (touch.py >= 156 && touch.py < 184 && touch.px >= 164 && touch.px < 236) {
-                app.settings_open = true;
-                app.settings_index = 0;
-                app_set_status(&app, "settings");
-            } else if (touch.py >= 156 && touch.py < 184 && touch.px >= 242 && touch.px < 312) {
+            } else if (touch.py >= 156 && touch.py < 184 && touch.px >= 164) {
                 open_history(&app);
-            } else if (touch.py < 22 && touch.px >= 238) {
+            } else if (touch.py < 22 && touch.px >= 184 && touch.px < 268) {
+                clear_chat(&app);
+            } else if (touch.py < 22 && touch.px >= 280) {
                 app.settings_open = true;
                 app.settings_index = 0;
                 app_set_status(&app, "settings");
             }
         }
 
-        if (kDown & KEY_L) do_edit_model(&app);
-        if (kDown & KEY_R) do_edit_host(&app);
-
+        size_t max_conversation_scroll = ui_conversation_max_scroll(&app);
+        if ((kDown & KEY_L) && app.conversation_scroll < max_conversation_scroll) {
+            size_t next = app.conversation_scroll + 3;
+            app.conversation_scroll = next > max_conversation_scroll ? max_conversation_scroll : next;
+            app.needs_redraw = true;
+        }
+        if ((kDown & KEY_R) && app.conversation_scroll > 0) {
+            app.conversation_scroll = app.conversation_scroll > 3 ? app.conversation_scroll - 3 : 0;
+            app.needs_redraw = true;
+        }
         if (kDown & KEY_SELECT) {
             app.settings_open = true;
             app.settings_index = 0;
@@ -579,6 +617,5 @@ int main(int argc, char *argv[]) {
     aptUnhook(&checkpoint_hook);
     if (net_ok) net_exit();
     ui_exit(&ui);
-    romfsExit();
     return 0;
 }

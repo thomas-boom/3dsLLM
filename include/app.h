@@ -12,18 +12,18 @@
 #define APP_LOG_PATH APP_CONFIG_DIR "/chat.log"
 #define APP_CHECKPOINT_PATH APP_CONFIG_DIR "/checkpoint.txt"
 
-#define MAX_MESSAGES 24
-#define MAX_MESSAGE_LEN 1024
+#define MAX_MESSAGES 52
+#define MAX_MESSAGE_LEN 768
 #define MAX_DRAFT_LEN 512
 #define MAX_MODEL_LEN 96
 #define MAX_HOST_LEN 128
 #define MAX_API_KEY_LEN 128
 #define MAX_URL_LEN 256
 #define MAX_RESPONSE_LEN 8192
-#define MAX_REQUEST_LEN 40960
+#define MAX_REQUEST_LEN 49152
 #define MAX_SSE_LINE_LEN 2048
 #define MAX_SYSTEM_PROMPT_LEN 256
-#define SETTINGS_ITEM_COUNT 12
+#define SETTINGS_ITEM_COUNT 11
 #define HISTORY_COUNT 5
 #define MAX_SERVER_MODELS 12
 
@@ -70,6 +70,7 @@ typedef struct {
     AppConfig config;
     ChatMessage messages[MAX_MESSAGES];
     size_t message_count;
+    size_t conversation_scroll;
     ConversationSnapshot history[HISTORY_COUNT];
     size_t history_count;
     char draft[MAX_DRAFT_LEN];
@@ -77,11 +78,12 @@ typedef struct {
     char error_line[160];
     char error_code[16];
     uint32_t error_value;
-    char loaded_model[MAX_MODEL_LEN];
     bool streaming;
+    bool thinking;
     bool cancel_requested;
     bool needs_redraw;
     bool settings_open;
+    bool about_open;
     int settings_index;
     bool history_open;
     int history_index;

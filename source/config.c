@@ -36,11 +36,11 @@ bool config_load(AppState *app) {
         char value[384];
         if (sscanf(line, "%63[^=]=%383[^\n]", key, value) != 2) continue;
         if (strcmp(key, "provider") == 0) app->config.provider = (ProviderKind)atoi(value);
-        else if (strcmp(key, "host") == 0) snprintf(app->config.host, sizeof(app->config.host), "%s", value);
+        else if (strcmp(key, "host") == 0) snprintf(app->config.host, sizeof(app->config.host), "%.127s", value);
         else if (strcmp(key, "port") == 0) app->config.port = (uint16_t)atoi(value);
-        else if (strcmp(key, "model") == 0) snprintf(app->config.model, sizeof(app->config.model), "%s", value);
-        else if (strcmp(key, "api_key") == 0) snprintf(app->config.api_key, sizeof(app->config.api_key), "%s", value);
-        else if (strcmp(key, "system_prompt") == 0) snprintf(app->config.system_prompt, sizeof(app->config.system_prompt), "%s", value);
+        else if (strcmp(key, "model") == 0) snprintf(app->config.model, sizeof(app->config.model), "%.95s", value);
+        else if (strcmp(key, "api_key") == 0) snprintf(app->config.api_key, sizeof(app->config.api_key), "%.127s", value);
+        else if (strcmp(key, "system_prompt") == 0) snprintf(app->config.system_prompt, sizeof(app->config.system_prompt), "%.255s", value);
         else if (strcmp(key, "stream") == 0) app->config.stream = atoi(value) != 0;
         else if (strcmp(key, "use_https") == 0) app->config.use_https = atoi(value) != 0;
         else if (strcmp(key, "max_tokens") == 0) app->config.max_tokens = atoi(value);
@@ -50,15 +50,20 @@ bool config_load(AppState *app) {
     fclose(f);
     if (app->config.provider >= PROVIDER_COUNT) app->config.provider = PROVIDER_OLLAMA;
     if (app->config.port == 0) app->config.port = provider_default_port(app->config.provider);
-    if (app->config.max_tokens <= 0) app->config.max_tokens = 256;
+    // Clear values written by earlier builds as sample defaults, so they do
+    // not look like user configuration on an existing SD card.
+    if (strcmp(app->config.host, "192.168.1.50") == 0) app->config.host[0] = '\0';
+    if (strcmp(app->config.model, "llama3.2:latest") == 0) app->config.model[0] = '\0';
+    if (strcmp(app->config.system_prompt,
+               "You are a helpful assistant running on a Nintendo 3DS client.") == 0)
+        app->config.system_prompt[0] = '\0';
+    if (app->config.max_tokens <= 0) app->config.max_tokens = 128;
     if (app->config.max_tokens > 2048) app->config.max_tokens = 2048;
     if (app->config.temperature < 0.f) app->config.temperature = 0.f;
     if (app->config.temperature > 2.f) app->config.temperature = 2.f;
-    if (app->config.system_prompt[0] == '\0')
-        snprintf(app->config.system_prompt, sizeof(app->config.system_prompt),
-                 "You are a helpful assistant running on a Nintendo 3DS client.");
     for (char *p = app->config.host; *p; p++) { if (*p==' ' || *p=='\n' || *p=='\r') { *p=0; break; } }
     for (char *p = app->config.model; *p; p++) { if (*p=='\n' || *p=='\r') { *p=0; break; } }
+    config_save(app);
     return true;
 }
 

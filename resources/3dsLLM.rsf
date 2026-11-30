@@ -17,9 +17,9 @@ Option:
 AccessControlInfo:
   CoreVersion                   : 2
 
-  # New 3DS extended memory mode. 178MB is Dev1 (APPMEMTYPE 7).
-  # This is why the primary artifact is a CIA, not a 3dsx.
-  SystemModeExt                 : 178MB
+  # Standard New 3DS production mode (124MB application memory).
+  # 3dsLLM's fixed buffers and current runtime footprint do not need Dev1's 178MB.
+  SystemModeExt                 : 124MB
   CpuSpeed                      : 804MHz
   EnableL2Cache                 : true
   CanAccessCore2                : false
@@ -33,11 +33,11 @@ AccessControlInfo:
 
   DisableDebug                  : true
   EnableForceDebug              : false
-  CanWriteSharedPage            : true
+  CanWriteSharedPage            : false
   CanUsePrivilegedPriority      : false
   CanUseNonAlphabetAndNumber    : true
   PermitMainFunctionArgument    : true
-  CanShareDeviceMemory          : true
+  CanShareDeviceMemory          : false
   RunnableOnSleep               : false
   SpecialMemoryArrange          : true
 
@@ -98,14 +98,11 @@ AccessControlInfo:
     WaitSynchronization1: 36
     WaitSynchronizationN: 37
     FlushProcessDataCache: 84
-    ControlProcessMemory: 112
-    KernelSetState: 124
 
   InterruptNumbers:
   ServiceAccessControl:
     - APT:U
     - ac:u
-    - am:net
     - cfg:u
     - fs:USER
     - gsp::Gpu
@@ -125,7 +122,6 @@ SystemControlInfo:
 
   Dependency:
     ac: 0x0004013000002402
-    am: 0x0004013000001502
     cfg: 0x0004013000001702
     gsp: 0x0004013000001c02
     hid: 0x0004013000001d02

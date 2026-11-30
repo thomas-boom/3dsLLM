@@ -8,6 +8,7 @@
 *.cci
 *.3ds
 *.t3x
+!assets/3dsLLM_logo.t3x
 *.shbin
 *.d
 *.o
