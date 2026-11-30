@@ -26,3 +26,7 @@ compile_commands.json
 
 # Logs
 *.log
+
+# Host test binaries
+/tests/test_llm
+/tests/test_config
