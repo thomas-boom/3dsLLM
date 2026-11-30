@@ -13,7 +13,7 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
   - [x] Ollama: `http://<host>:11434/v1/chat/completions` (no API key needed locally; set `OLLAMA_HOST=0.0.0.0:11434`).
   - [x] LM Studio: `http://<host>:1234/v1/chat/completions` (enable "Serve on LAN" / API server).
   - [x] vLLM: `http://<host>:8000/v1/chat/completions` (`vllm serve <model> --host 0.0.0.0 --port 8000`; optional `--api-key`).
-- [ ] Decide MVP feature set: single chat, streaming tokens, server/model selection, editable system prompt, save/load chat log. *(Scaffold has single chat, server/model selection, settings, in-memory 5-chat history; streaming/SSE and persistent chat log still pending.)*
+- [~] Decide MVP feature set: single chat, streaming tokens, server/model selection, editable system prompt, save/load chat log. *(Scaffold has single chat, server/model selection, settings, in-memory 5-chat history; streaming/SSE and persistent chat log still pending.)*
 - [ ] Decide fallback matrix:
   - [x] Primary: New 3DS only, CIA, `SystemModeExt: 178MB`, 804 MHz + L2 cache enabled.
   - [ ] Secondary: New 3DS `124MB` build (widely compatible with N3DS titles/CFW).
@@ -46,7 +46,7 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
   - [x] `CpuSpeed : 804MHz`, `EnableL2Cache : true`, optionally `CanAccessCore2 : true`.
   - [x] Service access includes at least `http:C`, `soc:U`, `ssl:C`, plus UI/FS services (`apt:u`, `hid:USER`, `gsp:crt0`, `fs:USER` as needed).
   - [~] Valid unique Title ID / product code / SMDH icon and banner. *(RSF/icon/banner assets present; needs hardware/package validation.)*
-- [ ] Add a runtime model check with `osGetBoardModel()` / `aptCheckDebugFlag`-style APIs (libctru board-model helpers): show a clear "New 3DS required" message instead of crashing on Old 3DS.
+- [x] Add a runtime model check with `APT_CheckNew3DS()` (libctru): show a clear "New 3DS required" message/warning instead of crashing on Old 3DS. *(Warning shown at startup; hard block/fallback build still optional.)*
 - [~] Budget memory explicitly (178 MB is the region, not all usable heap):
   - [ ] Reserve space for code/rodata/bss, stack, citro3d LINEAR/VRAM framebuffers, and httpc/socket buffers.
   - [~] Fixed-size arenas for: JSON token pool, response buffer, conversation history, UI text cache. *(Fixed buffers used; not fully audited.)*
@@ -70,14 +70,14 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 
 ## 4. API client
 
-- [~] Build request JSON with a fixed buffer + escaped strings (user prompt, system prompt, model name):
+- [x] Build request JSON with a fixed buffer + escaped strings (user prompt, system prompt, model name):
   - [x] `POST /v1/chat/completions`
-  - [~] `{"model":"...", "messages":[{"role":"system","content":"..."},{"role":"user","content":"..."}], "stream":false, "max_tokens":N, "temperature":T}` *(Non-streaming currently sent; stream toggle stored but not wired.)*
-- [ ] Parse streaming SSE responses:
-  - [ ] Split on `\n\n`, handle `data: {...}` frames and `data: [DONE]`.
-  - [ ] Extract `choices[0].delta.content` and append to the live output.
+  - [x] `{"model":"...", "messages":[{"role":"system","content":"..."},{"role":"user","content":"..."}], "stream":..., "max_tokens":N, "temperature":T}` *(Builder in `llm.c`; stream flag wired in request builder, runtime SSE handling still pending.)*
+- [~] Parse streaming SSE responses:
+  - [x] Split on `\n\n`/lines, handle `data: {...}` frames and `data: [DONE]`. *(Helper in `llm.c`.)*
+  - [x] Extract `choices[0].delta.content` and append to the live output. *(Helper extraction; UI/network live wiring pending.)*
   - [ ] Handle fragmented frames across reads and multiple servers' tiny formatting differences.
-- [~] Parse non-streaming responses as fallback: `choices[0].message.content`. *(Simple string extraction implemented; needs robust JSON parsing.)*
+- [x] Parse non-streaming responses as fallback: `choices[0].message.content`. *(Basic parser in `llm.c`; can be hardened with jsmn.)*
 - [~] Implement `/v1/models` fetch for a model picker (Ollama, LM Studio, vLLM all expose it). *(Fetch helper exists; UI picker not wired.)*
 - [~] Show usage/error info when returned (`usage.prompt_tokens`, `usage.completion_tokens`, `error.message`). *(Errors shown; usage not parsed.)*
 - [x] Capture server-reported `model` from response and display in conversation header.
@@ -85,9 +85,9 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 
 ## 5. JSON handling
 
-- [~] Vendor a small C JSON parser (e.g. **jsmn**, single file, no dynamic allocation) and a minimal string builder/escaping helper. *(jsmn vendored; minimal escaping helper added; full parser use not yet implemented.)*
+- [~] Vendor a small C JSON parser (e.g. **jsmn**, single file, no dynamic allocation) and a minimal string builder/escaping helper. *(jsmn vendored; escaping/builder/parser helpers added in `llm.c`; full jsmn-based parsing can replace string scans later.)*
 - [ ] Token pool sizing: enough for a streaming chunk + chat history; reset per frame, avoid `realloc` churn.
-- [ ] Write unit/host tests for escaping quotes/newlines/UTF-8 and for malformed/truncated JSON.
+- [x] Write unit/host tests for escaping quotes/newlines/UTF-8 and for malformed/truncated JSON. *(Host tests added in `tests/` for escape/build/parse/SSE/history/config.)*
 - [ ] Validate model names/paths from config before injecting into JSON (avoid broken requests).
 
 ## 6. UI/UX (citro2d)
@@ -116,7 +116,7 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 
 ## 8. Test plan
 
-- [ ] Host-side harness: compare requests/responses against `curl` examples from Ollama/LM Studio/vLLM docs.
+- [~] Host-side harness: compare requests/responses against `curl` examples from Ollama/LM Studio/vLLM docs. *(Added host tests for request build, response/model parsing, SSE extraction, history, config save/load; live backend curl matrix still pending.)*
 - [ ] Citra: UI iteration, 3dsx build, mock server responses.
 - [ ] Real New 3DS: CIA install via FBI, confirm 178 MB mode, Wi-Fi handshake, streaming, long conversation (memory leak check).
 - [ ] Real Old 3DS/2DS: confirm graceful "unsupported" message (if distributing fallback builds).

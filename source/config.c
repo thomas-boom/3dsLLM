@@ -6,9 +6,16 @@
 #include <sys/stat.h>
 #include <errno.h>
 
+#ifndef APP_CONFIG_DIR_PATH
+#define APP_CONFIG_DIR_PATH APP_CONFIG_DIR
+#endif
+#ifndef APP_CONFIG_FILE_PATH
+#define APP_CONFIG_FILE_PATH APP_CONFIG_PATH
+#endif
+
 static void ensure_parent(void) {
     mkdir("sdmc:/3ds", 0777);
-    mkdir(APP_CONFIG_DIR, 0777);
+    mkdir(APP_CONFIG_DIR_PATH, 0777);
 }
 
 bool config_ensure_dir(void) {
@@ -18,7 +25,7 @@ bool config_ensure_dir(void) {
 
 bool config_load(AppState *app) {
     ensure_parent();
-    FILE *f = fopen(APP_CONFIG_PATH, "r");
+    FILE *f = fopen(APP_CONFIG_FILE_PATH, "r");
     if (!f) {
         return config_save(app);
     }
@@ -48,7 +55,7 @@ bool config_load(AppState *app) {
 
 bool config_save(const AppState *app) {
     ensure_parent();
-    FILE *f = fopen(APP_CONFIG_PATH, "w");
+    FILE *f = fopen(APP_CONFIG_FILE_PATH, "w");
     if (!f) return false;
     fprintf(f, "provider=%d\n", (int)app->config.provider);
     fprintf(f, "host=%s\n", app->config.host);

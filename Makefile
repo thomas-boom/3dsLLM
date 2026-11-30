@@ -121,7 +121,7 @@ ifneq ($(ROMFS),)
 	export _3DSXFLAGS += --romfs=$(CURDIR)/$(ROMFS)
 endif
 
-.PHONY: all 3dsx cia clean dist 3dslink citra font
+.PHONY: all 3dsx cia clean dist 3dslink citra font test
 
 #---------------------------------------------------------------------------------
 all: $(BUILD) $(DEPSDIR)
@@ -159,6 +159,10 @@ citra: 3dsx
 #---------------------------------------------------------------------------------
 font:
 	@bash tools/fetch-font.sh
+
+#---------------------------------------------------------------------------------
+test:
+	@$(MAKE) -C tests
 
 #---------------------------------------------------------------------------------
 # CIA packaging - requires makerom, bannertool, icon/banner assets

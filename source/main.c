@@ -6,6 +6,12 @@
 #include <stdio.h>
 #include <string.h>
 
+static bool is_new_3ds(void) {
+    bool is_n3ds = false;
+    APT_CheckNew3DS(&is_n3ds);
+    return is_n3ds;
+}
+
 static void do_send(AppState *app) {
     if (app->draft[0] == '\0') {
         app_set_error(app, "draft is empty");
@@ -134,12 +140,16 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
+    if (!is_new_3ds()) {
+        app_push_message(&app, ROLE_STATUS, "Warning: New 3DS required for 178MB extended memory CIA mode. Continuing in limited mode.");
+    }
+
     bool net_ok = net_init(&app);
     if (!net_ok) {
         app_set_error(&app, "net init failed - Wi-Fi off?");
     }
 
-    app_push_message(&app, ROLE_STATUS, "3dsLLM ready. Top=read, Bottom=compose. Press A to type.");
+    app_push_message(&app, ROLE_STATUS, "3dsLLM ready. SELECT=settings, DRight=history, A=type, Y=send.");
     app_set_status(&app, net_ok ? "net ready" : "offline");
 
     while (aptMainLoop()) {

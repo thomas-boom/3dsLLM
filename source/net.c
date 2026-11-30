@@ -1,4 +1,5 @@
 #include "net.h"
+#include "llm.h"
 
 #include <3ds.h>
 #include <malloc.h>
@@ -7,43 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "jsmn.h"
-
 static char g_http_buf[MAX_RESPONSE_LEN];
 
-static void json_escape_into(const char *src, char *dst, size_t dst_len) {
-    size_t j = 0;
-    for (size_t i = 0; src && src[i] && j + 6 < dst_len; i++) {
-        unsigned char c = (unsigned char)src[i];
-        if (c == '\\' || c == '"') {
-            dst[j++] = '\\';
-            dst[j++] = (char)c;
-        } else if (c == '\n') {
-            dst[j++] = '\\';
-            dst[j++] = 'n';
-        } else if (c == '\r') {
-            dst[j++] = '\\';
-            dst[j++] = 'r';
-        } else if (c == '\t') {
-            dst[j++] = '\\';
-            dst[j++] = 't';
-        } else if (c < 0x20) {
-            continue;
-        } else {
-            dst[j++] = (char)c;
-        }
-    }
-    dst[j] = '\0';
-}
-
-static void trim_ws(char *s) {
-    char *end;
-    while (*s && isspace((unsigned char)*s)) s++;
-    if (*s == 0) return;
-    end = s + strlen(s) - 1;
-    while (end > s && isspace((unsigned char)*end)) end--;
-    end[1] = '\0';
-}
+// JSON/response helpers moved to llm.c for host-side testing.
 
 static bool http_post_json(AppState *app, const char *path, const char *json_body, char *resp, size_t resp_len) {
     char url[MAX_URL_LEN];
@@ -188,103 +155,36 @@ void net_exit(void) {
 }
 
 bool net_fetch_models(AppState *app, char out_models[][MAX_MODEL_LEN], size_t max_models, size_t *out_count) {
-    *out_count = 0;
+    if (out_count) *out_count = 0;
     char buf[4096];
-    if (!http_get_text(app, "/v1/models", buf, sizeof(buf))) {
-        return false;
-    }
-    // naive parse: look for "id":"...
-    const char *p = buf;
-    while ((p = strstr(p, "\"id\"")) != NULL && *out_count < max_models) {
-        p = strchr(p, ':');
-        if (!p) break;
-        p++;
-        while (*p == ' ' || *p == '"') p++;
-        const char *end = p;
-        while (*end && *end != '"' && *end != ',' && *end != '}') end++;
-        size_t len = (size_t)(end - p);
-        if (len > 0 && len < MAX_MODEL_LEN) {
-            memcpy(out_models[*out_count], p, len);
-            out_models[*out_count][len] = '\0';
-            (*out_count)++;
-        }
-        p = end;
-    }
-    return *out_count > 0;
-}
-
-static void extract_json_string_field(const char *json, const char *field, char *out, size_t out_len) {
-    out[0] = '\0';
-    char needle[64];
-    snprintf(needle, sizeof(needle), "\"%s\"", field);
-    const char *p = strstr(json, needle);
-    if (!p) return;
-    p = strchr(p, ':');
-    if (!p) return;
-    p++;
-    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-    if (*p != '"') return;
-    p++;
-    size_t j = 0;
-    for (; *p && j + 1 < out_len; p++) {
-        if (*p == '\\' && *(p + 1)) {
-            p++;
-            if (*p == 'n') out[j++] = '\n';
-            else if (*p == 'r') out[j++] = '\r';
-            else if (*p == 't') out[j++] = '\t';
-            else out[j++] = *p;
-        } else if (*p == '"') {
-            break;
-        } else {
-            out[j++] = *p;
-        }
-    }
-    out[j] = '\0';
-}
-
-static void extract_content_simple(const char *json, char *out, size_t out_len) {
-    // Prefer choices[0].message.content / delta.content by scanning for content fields; last one wins for simple cases.
-    out[0] = '\0';
-    const char *needle = "\"content\"";
-    const char *p = json;
-    while ((p = strstr(p, needle)) != NULL) {
-        char tmp[MAX_MESSAGE_LEN];
-        extract_json_string_field(p, "content", tmp, sizeof(tmp));
-        if (tmp[0]) snprintf(out, out_len, "%s", tmp);
-        p += strlen(needle);
-    }
+    if (!http_get_text(app, "/v1/models", buf, sizeof(buf))) return false;
+    return llm_parse_models_response(buf, out_models, max_models, out_count);
 }
 
 bool net_chat_completion(AppState *app) {
-    char user_esc[MAX_DRAFT_LEN * 2];
-    char sys_esc[256];
-    char model_esc[MAX_MODEL_LEN * 2];
-
-    json_escape_into(app->draft, user_esc, sizeof(user_esc));
-    json_escape_into("You are a helpful assistant running on a Nintendo 3DS client.", sys_esc, sizeof(sys_esc));
-    json_escape_into(app->config.model, model_esc, sizeof(model_esc));
-
     char body[2048];
-    snprintf(body, sizeof(body),
-        "{\"model\":\"%s\",\"stream\":false,\"max_tokens\":%d,\"temperature\":%.2f,"
-        "\"messages\":[{\"role\":\"system\",\"content\":\"%s\"},{\"role\":\"user\",\"content\":\"%s\"}]}",
-        model_esc, app->config.max_tokens, app->config.temperature, sys_esc, user_esc);
+    llm_build_chat_request(app, app->draft, body, sizeof(body));
 
     app_set_status(app, "sending...");
     if (!http_post_json(app, "/v1/chat/completions", body, g_http_buf, sizeof(g_http_buf))) {
         return false;
     }
 
-    char content[MAX_MESSAGE_LEN];
-    extract_content_simple(g_http_buf, content, sizeof(content));
-    char model[MAX_MODEL_LEN];
-    extract_json_string_field(g_http_buf, "model", model, sizeof(model));
-    if (model[0]) snprintf(app->loaded_model, sizeof(app->loaded_model), "%s", model);
+    LlmResponse resp;
+    bool ok = llm_parse_chat_response(g_http_buf, &resp);
+    if (resp.model[0]) snprintf(app->loaded_model, sizeof(app->loaded_model), "%s", resp.model);
 
-    if (content[0] == '\0') {
-        snprintf(content, sizeof(content), "(no content parsed)\n%.120s", g_http_buf);
+    if (!ok || resp.content[0] == '\0') {
+        char msg[MAX_MESSAGE_LEN];
+        if (resp.error[0]) snprintf(msg, sizeof(msg), "error: %s", resp.error);
+        else snprintf(msg, sizeof(msg), "(no content parsed)\n%.120s", g_http_buf);
+        app_push_message(app, ROLE_ASSISTANT, msg);
+        app_set_status(app, ok ? "done" : "parse error");
+        return ok;
     }
-    app_push_message(app, ROLE_ASSISTANT, content);
-    app_set_status(app, "done");
+
+    app_push_message(app, ROLE_ASSISTANT, resp.content);
+    if (resp.has_usage) app_set_status(app, "done tok:%d/%d", resp.prompt_tokens, resp.completion_tokens);
+    else app_set_status(app, "done");
     return true;
 }
