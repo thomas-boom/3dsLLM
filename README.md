@@ -2,11 +2,12 @@
 
 [![New 3DS][platform-badge]](#requirements) [![Build][build-badge]](#build) [![Controls][controls-badge]](#buttons) [![MIT][license-badge]](#license)
 
-Chat with a local LLM server from a New Nintendo 3DS. 3dsLLM talks to **Ollama**, **LM Studio**, **vLLM**, or any OpenAI-compatible server on your LAN using `/v1/chat/completions` — no cloud account required.
+Chat with a local LLM server from a **New Nintendo 3DS**. 3dsLLM talks to **Ollama**, **LM Studio**, **vLLM**, or any OpenAI-compatible server on your LAN using `/v1/chat/completions` — no cloud account required.
 
+- **CIA-only target:** built for New 3DS extended memory (178MB). No Old 3DS fallback, no `.3dsx` release target.
 - **Top screen:** read-only conversation transcript in JetBrains Mono. Header shows configured model and server-reported loaded model.
 - **Bottom screen:** compose box plus on-screen button shortcuts for Type / Send / Clear / Stop.
-- **Settings:** `SELECT` opens a settings screen for provider, host, port, model, API key, streaming, max tokens, temperature, and history.
+- **Settings:** `SELECT` opens a settings screen for provider, host, port, model, API key, system prompt, streaming, HTTPS toggle, max tokens, temperature, and history.
 - **History:** remembers the last 5 conversations in the current session; open with `D-Pad Right` or Settings > History.
 - **Config:** saved to SD card, so settings survive a reboot.
 
@@ -62,27 +63,28 @@ make font
 Then build:
 
 ```bash
-make 3dsx      # development build: 3dsLLM.3dsx
+make           # builds CIA (default)
 make cia       # release build: 3dsLLM.cia (New 3DS, 178 MB mode)
-make dist      # both artifacts in dist/
+make dist      # copies CIA to dist/
+make test      # host-side tests (no devkitPro required)
 make clean     # remove build artifacts
 ```
 
 | Target | What it does |
 |---|---|
-| `make 3dsx` | Build for Homebrew Launcher / `3dslink` |
-| `make cia` | Package a CIA using `resources/3dsLLM.rsf`, banner, and icon |
-| `make 3dslink` | Build and send to the 3DS: `make 3dslink 3DS_IP=192.168.1.42` |
-| `make citra` | Build and launch in Citra (UI iteration only) |
+| `make` / `make cia` | Package New 3DS 178MB CIA using `resources/3dsLLM.rsf`, banner, and icon |
+| `make 3dslink` | Build dev 3dsx and send to 3DS (dev convenience only): `make 3dslink 3DS_IP=...` |
+| `make citra` | Build dev 3dsx and launch in Citra (UI iteration only) |
 | `make font` | Download/convert JetBrains Mono to `romfs/fonts/JetBrainsMono-Regular.bcfnt` |
+| `make test` | Run host tests in `tests/` |
 
 The CIA declares `SystemModeExt: 178MB`, `CpuSpeed: 804MHz`, and L2 cache in `resources/3dsLLM.rsf`. That mode is why the release artifact is a CIA rather than a `.3dsx`.
 
 ## Install & run
 
-**CIA (recommended on real hardware):** copy `3dsLLM.cia` to the SD card, install it with FBI, then launch it from the HOME menu. A New 3DS is required for the 178 MB extended memory mode.
+**CIA (New 3DS only):** copy `3dsLLM.cia` to the SD card, install it with FBI, then launch it from the HOME menu. A New 3DS is required for the 178 MB extended memory mode.
 
-**3DSX (development):** copy `3dsLLM.3dsx` into `/3ds/` on the SD card and launch from Homebrew Launcher, or run `make 3dslink 3DS_IP=<console-ip>`.
+`.3dsx` is not a supported release artifact for this project (no Old 3DS fallback). Dev targets remain for iteration only.
 
 On first launch the app creates its config directory and default settings. Set the server host before sending a prompt.
 

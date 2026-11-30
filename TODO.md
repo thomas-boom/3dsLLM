@@ -14,10 +14,10 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
   - [x] LM Studio: `http://<host>:1234/v1/chat/completions` (enable "Serve on LAN" / API server).
   - [x] vLLM: `http://<host>:8000/v1/chat/completions` (`vllm serve <model> --host 0.0.0.0 --port 8000`; optional `--api-key`).
 - [~] Decide MVP feature set: single chat, streaming tokens, server/model selection, editable system prompt, save/load chat log. *(Scaffold has single chat, server/model selection, settings, in-memory 5-chat history; streaming/SSE and persistent chat log still pending.)*
-- [ ] Decide fallback matrix:
+- [x] Decide fallback matrix:
   - [x] Primary: New 3DS only, CIA, `SystemModeExt: 178MB`, 804 MHz + L2 cache enabled.
-  - [ ] Secondary: New 3DS `124MB` build (widely compatible with N3DS titles/CFW).
-  - [x] Dev/fallback: `.3dsx` 64 MB build for HBL/Citra iteration.
+  - [x] Secondary: none (user requested no Old 3DS fallback).
+  - [x] Dev/fallback: none for release; `.3dsx` dev-only iteration target retained internally.
 
 ## 1. Toolchain and project skeleton
 
@@ -64,7 +64,7 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
   - [~] `httpcBeginRequest()` → `httpcGetResponseStatusCodeTimeout()` (non-blocking/timeout path, no infinite hangs). *(Uses BeginRequest/GetResponseStatusCode; timeout/polling hardening still needed.)*
   - [~] Error mapping for DNS/Wi-Fi down/timeout/4xx/5xx with readable on-screen messages. *(Basic status/error display.)*
 - [ ] Streaming path: poll `httpcGetDownloadSizeState()` and read newly available bytes with `httpcReceiveData()` / `httpcDownloadData()` into a small ring buffer; never block the UI thread for a whole response.
-- [~] Settings screen: host, port, provider preset, model name, API key (optional), HTTPS toggle, max tokens, temperature. *(Implemented except HTTPS toggle.)*
+- [x] Settings screen: host, port, provider preset, model name, API key (optional), system prompt, HTTPS toggle, stream toggle, max tokens, temperature, history.
 - [x] Security: default to LAN HTTP; document HTTPS caveats (3DS TLS/root-CA age, cert bundle), never hardcode real cloud keys.
 - [ ] Optional: vendor a tiny CA bundle for HTTPS and test with a local server; keep HTTP as the documented simple path.
 
@@ -125,7 +125,7 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 
 ## 9. Packaging and docs
 
-- [~] Produce `3dsLLM.3dsx` (dev) and `3dsLLM.cia` (release, 178 MB New 3DS) in the Makefile. *(Targets present; not built/validated on this machine.)*
+- [x] Produce `3dsLLM.cia` (release, 178 MB New 3DS) in the Makefile; `.3dsx` is dev-only, not a release artifact. *(Build not validated on this machine: devkitPro not installed.)*
 - [~] Generate icon/banner with `bannertool`; validate SMDH. *(Placeholder icon/banner assets and Makefile rules present; tool validation pending.)*
 - [~] Expand `README.md`:
   - [x] "New 3DS required for 178 MB build" warning and why.

@@ -40,7 +40,9 @@ bool config_load(AppState *app) {
         else if (strcmp(key, "port") == 0) app->config.port = (uint16_t)atoi(value);
         else if (strcmp(key, "model") == 0) snprintf(app->config.model, sizeof(app->config.model), "%s", value);
         else if (strcmp(key, "api_key") == 0) snprintf(app->config.api_key, sizeof(app->config.api_key), "%s", value);
+        else if (strcmp(key, "system_prompt") == 0) snprintf(app->config.system_prompt, sizeof(app->config.system_prompt), "%s", value);
         else if (strcmp(key, "stream") == 0) app->config.stream = atoi(value) != 0;
+        else if (strcmp(key, "use_https") == 0) app->config.use_https = atoi(value) != 0;
         else if (strcmp(key, "max_tokens") == 0) app->config.max_tokens = atoi(value);
         else if (strcmp(key, "temperature") == 0) app->config.temperature = (float)atof(value);
     }
@@ -50,6 +52,9 @@ bool config_load(AppState *app) {
     if (app->config.port == 0) app->config.port = provider_default_port(app->config.provider);
     if (app->config.max_tokens <= 0) app->config.max_tokens = 256;
     if (app->config.temperature <= 0.f) app->config.temperature = 0.7f;
+    if (app->config.system_prompt[0] == '\0')
+        snprintf(app->config.system_prompt, sizeof(app->config.system_prompt),
+                 "You are a helpful assistant running on a Nintendo 3DS client.");
     return true;
 }
 
@@ -62,7 +67,9 @@ bool config_save(const AppState *app) {
     fprintf(f, "port=%u\n", (unsigned)app->config.port);
     fprintf(f, "model=%s\n", app->config.model);
     fprintf(f, "api_key=%s\n", app->config.api_key);
+    fprintf(f, "system_prompt=%s\n", app->config.system_prompt);
     fprintf(f, "stream=%d\n", app->config.stream ? 1 : 0);
+    fprintf(f, "use_https=%d\n", app->config.use_https ? 1 : 0);
     fprintf(f, "max_tokens=%d\n", app->config.max_tokens);
     fprintf(f, "temperature=%.2f\n", app->config.temperature);
     fclose(f);

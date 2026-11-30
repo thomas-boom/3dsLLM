@@ -91,12 +91,27 @@ static void settings_edit(AppState *app) {
             }
             break;
         }
-        case 5:
+        case 5: {
+            char tmp[MAX_SYSTEM_PROMPT_LEN];
+            snprintf(tmp, sizeof(tmp), "%s", app->config.system_prompt);
+            if (ui_prompt_text("System prompt", tmp, tmp, sizeof(tmp))) {
+                snprintf(app->config.system_prompt, sizeof(app->config.system_prompt), "%s", tmp);
+                config_save(app);
+                app_set_status(app, "system prompt updated");
+            }
+            break;
+        }
+        case 6:
             app->config.stream = !app->config.stream;
             config_save(app);
             app_set_status(app, "stream: %s", app->config.stream ? "on" : "off");
             break;
-        case 6: {
+        case 7:
+            app->config.use_https = !app->config.use_https;
+            config_save(app);
+            app_set_status(app, "HTTPS: %s (may need certs)", app->config.use_https ? "on" : "off");
+            break;
+        case 8: {
             int v = app->config.max_tokens;
             if (ui_prompt_int("Max tokens (16-2048)", v, 16, 2048, &v)) {
                 app->config.max_tokens = v;
@@ -105,7 +120,7 @@ static void settings_edit(AppState *app) {
             }
             break;
         }
-        case 7: {
+        case 9: {
             float t = app->config.temperature;
             if (ui_prompt_float("Temperature (0.0-2.0)", t, 0.0f, 2.0f, &t)) {
                 app->config.temperature = t;
@@ -114,11 +129,11 @@ static void settings_edit(AppState *app) {
             }
             break;
         }
-        case 8:
+        case 10:
             app->settings_open = false;
             open_history(app);
             break;
-        case 9:
+        case 11:
             app->settings_open = false;
             app_set_status(app, "settings closed");
             break;

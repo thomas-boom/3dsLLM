@@ -68,7 +68,7 @@ int llm_build_chat_request(const AppState *app, const char *user_text, char *out
     char user_esc[MAX_DRAFT_LEN * 2];
     char sys_esc[256];
     char model_esc[MAX_MODEL_LEN * 2];
-    const char *sys = "You are a helpful assistant running on a Nintendo 3DS client.";
+    const char *sys = app->config.system_prompt[0] ? app->config.system_prompt : "You are a helpful assistant.";
     llm_json_escape(user_text ? user_text : "", user_esc, sizeof(user_esc));
     llm_json_escape(sys, sys_esc, sizeof(sys_esc));
     llm_json_escape(app->config.model, model_esc, sizeof(model_esc));

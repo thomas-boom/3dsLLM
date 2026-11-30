@@ -124,10 +124,10 @@ endif
 .PHONY: all 3dsx cia clean dist 3dslink citra font test
 
 #---------------------------------------------------------------------------------
-all: $(BUILD) $(DEPSDIR)
-	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
+all: cia
 
-3dsx: all
+3dsx: $(BUILD) $(DEPSDIR)
+	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
 $(BUILD):
 	@mkdir -p $@
@@ -143,10 +143,10 @@ clean:
 	@rm -fr $(BUILD) $(TARGET).3dsx $(OUTPUT).smdh $(TARGET).elf $(TARGET).cia
 
 #---------------------------------------------------------------------------------
-dist: cia 3dsx
+dist: cia
 	@mkdir -p dist
-	@cp -f $(TARGET).3dsx $(TARGET).cia dist/ 2>/dev/null || true
-	@echo "Artifacts in dist/"
+	@cp -f $(TARGET).cia dist/ 2>/dev/null || true
+	@echo "Artifact in dist/ (CIA only)"
 
 #---------------------------------------------------------------------------------
 3dslink: 3dsx

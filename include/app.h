@@ -20,7 +20,8 @@
 #define MAX_URL_LEN 256
 #define MAX_RESPONSE_LEN 8192
 #define MAX_SSE_LINE_LEN 2048
-#define SETTINGS_ITEM_COUNT 10
+#define MAX_SYSTEM_PROMPT_LEN 256
+#define SETTINGS_ITEM_COUNT 12
 #define HISTORY_COUNT 5
 
 typedef enum {
@@ -37,7 +38,9 @@ typedef struct {
     uint16_t port;
     char model[MAX_MODEL_LEN];
     char api_key[MAX_API_KEY_LEN];
+    char system_prompt[MAX_SYSTEM_PROMPT_LEN];
     bool stream;
+    bool use_https;
     int max_tokens;
     float temperature;
 } AppConfig;

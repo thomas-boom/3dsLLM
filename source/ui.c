@@ -129,11 +129,13 @@ static const char *setting_label(int idx) {
         case 2: return "Port";
         case 3: return "Model";
         case 4: return "API key";
-        case 5: return "Stream";
-        case 6: return "Max tokens";
-        case 7: return "Temperature";
-        case 8: return "History";
-        case 9: return "Back";
+        case 5: return "System prompt";
+        case 6: return "Stream";
+        case 7: return "HTTPS";
+        case 8: return "Max tokens";
+        case 9: return "Temperature";
+        case 10: return "History";
+        case 11: return "Back";
         default: return "?";
     }
 }
@@ -145,11 +147,13 @@ static void setting_value(const AppState *app, int idx, char *out, size_t out_le
         case 2: snprintf(out, out_len, "%u", (unsigned)app->config.port); break;
         case 3: snprintf(out, out_len, "%s", app->config.model); break;
         case 4: snprintf(out, out_len, "%s", app->config.api_key[0] ? "(set)" : "(none)"); break;
-        case 5: snprintf(out, out_len, "%s", app->config.stream ? "on" : "off"); break;
-        case 6: snprintf(out, out_len, "%d", app->config.max_tokens); break;
-        case 7: snprintf(out, out_len, "%.2f", app->config.temperature); break;
-        case 8: snprintf(out, out_len, "%u saved", (unsigned)app->history_count); break;
-        case 9: snprintf(out, out_len, "return to chat"); break;
+        case 5: snprintf(out, out_len, "%.24s%s", app->config.system_prompt, strlen(app->config.system_prompt) > 24 ? "..." : ""); break;
+        case 6: snprintf(out, out_len, "%s", app->config.stream ? "on" : "off"); break;
+        case 7: snprintf(out, out_len, "%s", app->config.use_https ? "on" : "off"); break;
+        case 8: snprintf(out, out_len, "%d", app->config.max_tokens); break;
+        case 9: snprintf(out, out_len, "%.2f", app->config.temperature); break;
+        case 10: snprintf(out, out_len, "%u saved", (unsigned)app->history_count); break;
+        case 11: snprintf(out, out_len, "return to chat"); break;
         default: out[0] = '\0'; break;
     }
 }

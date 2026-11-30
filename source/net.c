@@ -14,7 +14,7 @@ static char g_http_buf[MAX_RESPONSE_LEN];
 
 static bool http_post_json(AppState *app, const char *path, const char *json_body, char *resp, size_t resp_len) {
     char url[MAX_URL_LEN];
-    snprintf(url, sizeof(url), "http://%s:%u%s", app->config.host, app->config.port, path);
+    snprintf(url, sizeof(url), "%s://%s:%u%s", app->config.use_https ? "https" : "http", app->config.host, app->config.port, path);
 
     httpcContext ctx;
     memset(&ctx, 0, sizeof(ctx));
@@ -87,7 +87,7 @@ static bool http_post_json(AppState *app, const char *path, const char *json_bod
 
 static bool http_get_text(AppState *app, const char *path, char *resp, size_t resp_len) {
     char url[MAX_URL_LEN];
-    snprintf(url, sizeof(url), "http://%s:%u%s", app->config.host, app->config.port, path);
+    snprintf(url, sizeof(url), "%s://%s:%u%s", app->config.use_https ? "https" : "http", app->config.host, app->config.port, path);
 
     httpcContext ctx;
     memset(&ctx, 0, sizeof(ctx));

@@ -30,7 +30,10 @@ void app_state_init(AppState *state) {
     state->config.port = provider_default_port(PROVIDER_OLLAMA);
     snprintf(state->config.model, sizeof(state->config.model), "llama3.2:latest");
     snprintf(state->loaded_model, sizeof(state->loaded_model), "unknown");
+    snprintf(state->config.system_prompt, sizeof(state->config.system_prompt),
+             "You are a helpful assistant running on a Nintendo 3DS client.");
     state->config.stream = false;
+    state->config.use_https = false;
     state->config.max_tokens = 256;
     state->config.temperature = 0.7f;
     state->settings_open = false;
