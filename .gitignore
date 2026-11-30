@@ -1,0 +1,28 @@
+# Build outputs
+/build/
+/dist/
+*.3dsx
+*.elf
+*.smdh
+*.cia
+*.cci
+*.3ds
+*.t3x
+*.shbin
+*.d
+*.o
+
+# Generated assets
+/romfs/fonts/*.bcfnt
+/resources/icon.icn
+/resources/banner.bnr
+/resources/JetBrainsMono-*.ttf
+
+# Local/editor
+.DS_Store
+.vscode/
+.idea/
+compile_commands.json
+
+# Logs
+*.log

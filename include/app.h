@@ -1,0 +1,75 @@
+#pragma once
+
+#include <3ds.h>
+#include <citro2d.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define APP_NAME "3dsLLM"
+#define APP_CONFIG_DIR "sdmc:/3ds/3dsLLM"
+#define APP_CONFIG_PATH APP_CONFIG_DIR "/config.json"
+#define APP_LOG_PATH APP_CONFIG_DIR "/chat.log"
+
+#define MAX_MESSAGES 24
+#define MAX_MESSAGE_LEN 1024
+#define MAX_DRAFT_LEN 512
+#define MAX_MODEL_LEN 96
+#define MAX_HOST_LEN 128
+#define MAX_API_KEY_LEN 128
+#define MAX_URL_LEN 256
+#define MAX_RESPONSE_LEN 8192
+#define MAX_SSE_LINE_LEN 2048
+
+typedef enum {
+    PROVIDER_OLLAMA = 0,
+    PROVIDER_LMSTUDIO,
+    PROVIDER_VLLM,
+    PROVIDER_CUSTOM,
+    PROVIDER_COUNT
+} ProviderKind;
+
+typedef struct {
+    ProviderKind provider;
+    char host[MAX_HOST_LEN];
+    uint16_t port;
+    char model[MAX_MODEL_LEN];
+    char api_key[MAX_API_KEY_LEN];
+    bool stream;
+    int max_tokens;
+    float temperature;
+} AppConfig;
+
+typedef enum {
+    ROLE_SYSTEM = 0,
+    ROLE_USER,
+    ROLE_ASSISTANT,
+    ROLE_STATUS
+} ChatRole;
+
+typedef struct {
+    ChatRole role;
+    char text[MAX_MESSAGE_LEN];
+} ChatMessage;
+
+typedef struct {
+    AppConfig config;
+    ChatMessage messages[MAX_MESSAGES];
+    size_t message_count;
+    char draft[MAX_DRAFT_LEN];
+    char status_line[160];
+    char error_line[160];
+    bool streaming;
+    bool cancel_requested;
+    bool needs_redraw;
+    float tokens_per_sec;
+    size_t total_tokens;
+} AppState;
+
+const char *provider_name(ProviderKind kind);
+uint16_t provider_default_port(ProviderKind kind);
+void app_state_init(AppState *state);
+void app_set_status(AppState *state, const char *fmt, ...);
+void app_set_error(AppState *state, const char *fmt, ...);
+void app_push_message(AppState *state, ChatRole role, const char *text);
+void app_append_to_last(AppState *state, const char *text);
