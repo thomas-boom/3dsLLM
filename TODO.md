@@ -8,31 +8,31 @@ Goal: a **New Nintendo 3DS** client for local LLM servers (Ollama, LM Studio, vL
 
 ## 0. Scope and decisions
 
-- [ ] Pick primary protocol: **OpenAI-compatible `/v1/chat/completions`** (works on all three servers; lowest implementation cost).
-- [ ] Support targets and default ports:
-  - [ ] Ollama: `http://<host>:11434/v1/chat/completions` (no API key needed locally; set `OLLAMA_HOST=0.0.0.0:11434`).
-  - [ ] LM Studio: `http://<host>:1234/v1/chat/completions` (enable "Serve on LAN" / API server).
-  - [ ] vLLM: `http://<host>:8000/v1/chat/completions` (`vllm serve <model> --host 0.0.0.0 --port 8000`; optional `--api-key`).
-- [ ] Decide MVP feature set: single chat, streaming tokens, server/model selection, editable system prompt, save/load chat log.
+- [x] Pick primary protocol: **OpenAI-compatible `/v1/chat/completions`** (works on all three servers; lowest implementation cost).
+- [x] Support targets and default ports (provider presets in settings):
+  - [x] Ollama: `http://<host>:11434/v1/chat/completions` (no API key needed locally; set `OLLAMA_HOST=0.0.0.0:11434`).
+  - [x] LM Studio: `http://<host>:1234/v1/chat/completions` (enable "Serve on LAN" / API server).
+  - [x] vLLM: `http://<host>:8000/v1/chat/completions` (`vllm serve <model> --host 0.0.0.0 --port 8000`; optional `--api-key`).
+- [ ] Decide MVP feature set: single chat, streaming tokens, server/model selection, editable system prompt, save/load chat log. *(Scaffold has single chat, server/model selection, settings, in-memory 5-chat history; streaming/SSE and persistent chat log still pending.)*
 - [ ] Decide fallback matrix:
-  - [ ] Primary: New 3DS only, CIA, `SystemModeExt: 178MB`, 804 MHz + L2 cache enabled.
+  - [x] Primary: New 3DS only, CIA, `SystemModeExt: 178MB`, 804 MHz + L2 cache enabled.
   - [ ] Secondary: New 3DS `124MB` build (widely compatible with N3DS titles/CFW).
-  - [ ] Dev/fallback: `.3dsx` 64 MB build for HBL/Citra iteration.
+  - [x] Dev/fallback: `.3dsx` 64 MB build for HBL/Citra iteration.
 
 ## 1. Toolchain and project skeleton
 
-- [ ] Install devkitPro (`3ds-dev` group via `dkp-pacman -S 3ds-dev`) → devkitARM + libctru + citro3d/citro2d.
+- [ ] Install devkitPro (`3ds-dev` group via `dkp-pacman -S 3ds-dev`) → devkitARM + libctru + citro3d/citro2d. *(Not installed on this machine.)*
 - [ ] Install packaging tools: `makerom`, `bannertool` (and `tex3ds`/`mkbcfnt` if using assets/fonts), `3dslink`, Citra for emulation.
-- [ ] Create project layout:
-  - [ ] `source/main.c` — app loop, services init/exit.
-  - [ ] `source/net.c` — Wi-Fi/httpc wrapper.
-  - [ ] `source/api.c` — request build + SSE/JSON response parsing.
-  - [ ] `source/ui.c` — citro2d screens, text layout, input.
-  - [ ] `source/config.c` — settings from `sdmc:/3ds/3dsLLM/config.json`.
-  - [ ] `resources/*.rsf`, `resources/icon.png`, `resources/banner.png` for CIA.
-- [ ] Start from `devkitPro/3ds-examples` (`network/http`, `graphics/citro2d`, `input`, `sdmc`, `applets/swkbd`) rather than from scratch.
-- [ ] Makefile targets: `3dsx` (fast dev), `cia` (extended memory release), `citra`, `3dslink`, `clean`.
-- [ ] Library link order: `-lcitro2d -lcitro3d -lctru -lm` (highest abstraction first).
+- [x] Create project layout:
+  - [x] `source/main.c` — app loop, services init/exit.
+  - [x] `source/net.c` — Wi-Fi/httpc wrapper.
+  - [ ] `source/api.c` — request build + SSE/JSON response parsing. *(Currently in `net.c`; split later.)*
+  - [x] `source/ui.c` — citro2d screens, text layout, input.
+  - [x] `source/config.c` — settings from `sdmc:/3ds/3dsLLM/config.json`.
+  - [x] `resources/*.rsf`, `resources/icon.png`, `resources/banner.png`, `resources/banner.wav` for CIA.
+- [x] Start from `devkitPro/3ds-examples` patterns (`network/http`, `graphics/citro2d`, `input`, `sdmc`, `applets/swkbd`).
+- [x] Makefile targets: `3dsx` (fast dev), `cia` (extended memory release), `citra`, `3dslink`, `clean`, `font`, `dist`.
+- [x] Library link order: `-lcitro2d -lcitro3d -lctru -lm` (highest abstraction first).
 
 ## 2. New 3DS memory configuration (critical path)
 

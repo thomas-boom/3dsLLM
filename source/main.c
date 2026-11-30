@@ -11,6 +11,7 @@ static void do_send(AppState *app) {
         app_set_error(app, "draft is empty");
         return;
     }
+    // Save current conversation before first message of a fresh session? No: save before clearing/new chat.
     app_push_message(app, ROLE_USER, app->draft);
     app->error_line[0] = '\0';
     app_set_status(app, "requesting...");
@@ -46,6 +47,12 @@ static void do_cycle_provider(AppState *app) {
     app->config.port = provider_default_port(app->config.provider);
     config_save(app);
     app_set_status(app, "provider: %s", provider_name(app->config.provider));
+}
+
+static void open_history(AppState *app) {
+    app->history_open = true;
+    app->history_index = 0;
+    app_set_status(app, "history");
 }
 
 static void settings_edit(AppState *app) {
@@ -103,6 +110,10 @@ static void settings_edit(AppState *app) {
         }
         case 8:
             app->settings_open = false;
+            open_history(app);
+            break;
+        case 9:
+            app->settings_open = false;
             app_set_status(app, "settings closed");
             break;
         default:
@@ -135,7 +146,11 @@ int main(int argc, char *argv[]) {
         hidScanInput();
         u32 kDown = hidKeysDown();
 
-        if (kDown & KEY_START) break;
+        if (kDown & KEY_START) {
+            if (app.history_open) { app.history_open = false; app_set_status(&app, "history closed"); ui_draw(&ui, &app); continue; }
+            app_history_save_current(&app);
+            break;
+        }
 
         if (app.settings_open) {
             if (kDown & KEY_DOWN) {
@@ -155,6 +170,29 @@ int main(int argc, char *argv[]) {
             continue;
         }
 
+        if (app.history_open) {
+            if (app.history_count > 0) {
+                if (kDown & KEY_DOWN) {
+                    app.history_index = (app.history_index + 1) % (int)app.history_count;
+                    app.needs_redraw = true;
+                }
+                if (kDown & KEY_UP) {
+                    app.history_index = (app.history_index + (int)app.history_count - 1) % (int)app.history_count;
+                    app.needs_redraw = true;
+                }
+                if (kDown & KEY_A) {
+                    if (app.message_count > 0) app_history_save_current(&app);
+                    app_history_load(&app, (size_t)app.history_index);
+                }
+            }
+            if (kDown & KEY_B) {
+                app.history_open = false;
+                app_set_status(&app, "history closed");
+            }
+            ui_draw(&ui, &app);
+            continue;
+        }
+
         if (kDown & KEY_A) {
             char out[MAX_DRAFT_LEN];
             out[0] = '\0';
@@ -168,8 +206,11 @@ int main(int argc, char *argv[]) {
         if (kDown & KEY_Y) do_send(&app);
 
         if (kDown & KEY_X) {
+            if (app.message_count > 0) app_history_save_current(&app);
+            memset(app.messages, 0, sizeof(app.messages));
+            app.message_count = 0;
             app.draft[0] = '\0';
-            app_set_status(&app, "draft cleared");
+            app_set_status(&app, "new chat");
         }
 
         if (kDown & KEY_B) {
@@ -186,6 +227,11 @@ int main(int argc, char *argv[]) {
             app.settings_index = 0;
             app_set_status(&app, "settings");
         }
+
+        // START doubles as History when not in history view? We used START for exit above.
+        // Use touch/button hint: also allow R+L? Keep simple: add KEY_ZL not on all models; use KEY_TOUCH? No.
+        // Add History on KEY_START long-press is complex; instead open with KEY_DUP/KEY_LEFT? Simpler: use touch area.
+        if (kDown & KEY_DRIGHT) open_history(&app); // temporary convenient shortcut; also shown in UI
 
         ui_draw(&ui, &app);
     }

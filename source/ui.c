@@ -132,7 +132,8 @@ static const char *setting_label(int idx) {
         case 5: return "Stream";
         case 6: return "Max tokens";
         case 7: return "Temperature";
-        case 8: return "Back";
+        case 8: return "History";
+        case 9: return "Back";
         default: return "?";
     }
 }
@@ -147,7 +148,8 @@ static void setting_value(const AppState *app, int idx, char *out, size_t out_le
         case 5: snprintf(out, out_len, "%s", app->config.stream ? "on" : "off"); break;
         case 6: snprintf(out, out_len, "%d", app->config.max_tokens); break;
         case 7: snprintf(out, out_len, "%.2f", app->config.temperature); break;
-        case 8: snprintf(out, out_len, "return to chat"); break;
+        case 8: snprintf(out, out_len, "%u saved", (unsigned)app->history_count); break;
+        case 9: snprintf(out, out_len, "return to chat"); break;
         default: out[0] = '\0'; break;
     }
 }
@@ -227,7 +229,7 @@ static void draw_bottom(Ui *ui, const AppState *app) {
     C2D_DrawRectSolid(8,   by + 32, 0, 72, 26, COLOR_PANEL); draw_text(ui, 14,  by + 38, 0.36f, COLOR_DIM, "[L] Model");
     C2D_DrawRectSolid(86,  by + 32, 0, 72, 26, COLOR_PANEL); draw_text(ui, 92,  by + 38, 0.36f, COLOR_DIM, "[R] Host");
     C2D_DrawRectSolid(164, by + 32, 0, 72, 26, COLOR_PANEL); draw_text(ui, 170, by + 38, 0.36f, COLOR_DIM, "[SEL] Set");
-    C2D_DrawRectSolid(242, by + 32, 0, 70, 26, COLOR_PANEL); draw_text(ui, 248, by + 38, 0.36f, COLOR_DIM, "[STR] Hist");
+    C2D_DrawRectSolid(242, by + 32, 0, 70, 26, COLOR_PANEL); draw_text(ui, 248, by + 38, 0.36f, COLOR_DIM, "[D>] Hist");
 
     // Status footer
     char footer[160];

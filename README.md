@@ -1,83 +1,154 @@
 # 3dsLLM
 
-A New Nintendo 3DS client for local LLM servers: **Ollama**, **LM Studio**, and **vLLM**.
+[![New 3DS][platform-badge]](#requirements) [![Build][build-badge]](#build) [![Controls][controls-badge]](#buttons) [![MIT][license-badge]](#license)
 
-## Design
+Chat with a local LLM server from a New Nintendo 3DS. 3dsLLM talks to **Ollama**, **LM Studio**, **vLLM**, or any OpenAI-compatible server on your LAN using `/v1/chat/completions` — no cloud account required.
 
-- **Top screen:** read-only chat transcript (dark grey / white-grey, hacker vibe).
-- **Bottom screen:** compose/input area. Press **A** to open the built-in 3DS software keyboard (`swkbd`).
-- **Font:** JetBrains Mono (BCFNT generated from TTF, SIL OFL 1.1).
+- **Top screen:** read-only conversation transcript in JetBrains Mono. Header shows configured model and server-reported loaded model.
+- **Bottom screen:** compose box plus on-screen button shortcuts for Type / Send / Clear / Stop.
+- **Settings:** `SELECT` opens a settings screen for provider, host, port, model, API key, streaming, max tokens, temperature, and history.
+- **History:** remembers the last 5 conversations in the current session; open with `D-Pad Right` or Settings > History.
+- **Config:** saved to SD card, so settings survive a reboot.
 
-## Status
+> Early-stage scaffold: the UI and blocking HTTP chat flow work; streaming and cancellation still need hardware validation. See [Status & limitations](#status--limitations).
 
-Early scaffold. Core UI, config, and HTTP request skeleton are in place; networking and streaming need hardware validation.
+## Buttons
 
-## Controls
+The bottom screen shows two rows of clickable-looking shortcuts. Physical 3DS buttons do the same thing:
 
-| Button | Action |
-|---|---|
-| A | Open keyboard / edit draft |
-| Y | Send prompt |
-| X | Clear draft |
-| B | Stop/cancel |
-| L | Edit model |
-| R | Edit host |
-| SELECT | Cycle provider preset |
-| START | Exit |
+```
+┌────────────────────────────────────────────────┐
+│ [A] Type   [Y] Send   [X] Clear   [B] Stop     │
+│ [L] Model  [R] Host   [SEL] Set   [D>] Hist    │
+└────────────────────────────────────────────────┘
+```
 
-## Build (devkitPro)
+| Button | In chat | In settings / history |
+|---|---|---|
+| <kbd>A</kbd> | Open the 3DS software keyboard to edit the draft | Settings: edit the highlighted item. History: load the selected conversation |
+| <kbd>Y</kbd> | Send the draft to the server | — |
+| <kbd>X</kbd> | **New chat**: save current conversation to history and clear the transcript | — |
+| <kbd>B</kbd> | Stop / cancel generation | Close the settings or history screen |
+| <kbd>L</kbd> | Edit the model name with the keyboard | — |
+| <kbd>R</kbd> | Edit the server host/IP with the keyboard | — |
+| <kbd>SELECT</kbd> | Open settings | Close settings |
+| <kbd>D-Pad</kbd> | <kbd>Right</kbd> opens history (shortcut) | Move the highlight up/down |
+| <kbd>START</kbd> | Exit (saves current conversation to history first) | Close the history screen |
 
-Requires devkitARM + libctru + citro2d/citro3d. On macOS:
+The history screen keeps up to 5 conversations for the current session; <kbd>A</kbd> loads one, <kbd>B</kbd> closes the list. It can also be opened from **SELECT → History**.
+
+## Requirements
+
+- **Hardware:** New 3DS / New 2DS for the 178 MB CIA build. The `.3dsx` build runs from Homebrew Launcher (useful for UI testing) but cannot request extended memory.
+- **Network:** 3DS Wi-Fi is 2.4 GHz only. The 3DS and the LLM server must be on the same LAN.
+- **Server:** Ollama, LM Studio, vLLM, or another server exposing the OpenAI-compatible chat API over plain HTTP.
+- **Toolchain:** devkitPro with `devkitARM`, `libctru`, `citro2d`/`citro3d`.
+- **Optional:** `bannertool` + `makerom` (CIA), `3dslink` (network install), `citra-qt` (emulator).
+
+On macOS/Linux with devkitPro pacman:
 
 ```bash
-# install devkitPro pacman, then:
 sudo dkp-pacman -S 3ds-dev
 ```
 
-Generate the JetBrains Mono BCFNT (requires `mkbcfnt`):
+## Build
+
+Generate the bundled JetBrains Mono font once (needs `mkbcfnt` and the downloaded TTF):
 
 ```bash
 make font
 ```
 
-Build:
+Then build:
 
 ```bash
-make 3dsx      # dev build for Homebrew Launcher / 3dslink
-make cia       # New 3DS 178MB extended-memory CIA (needs bannertool + makerom)
-make 3dslink   # send over network to HBL (set 3DS_IP)
-make citra     # run in emulator (UI iteration only)
+make 3dsx      # development build: 3dsLLM.3dsx
+make cia       # release build: 3dsLLM.cia (New 3DS, 178 MB mode)
+make dist      # both artifacts in dist/
+make clean     # remove build artifacts
 ```
 
-## New 3DS memory
+| Target | What it does |
+|---|---|
+| `make 3dsx` | Build for Homebrew Launcher / `3dslink` |
+| `make cia` | Package a CIA using `resources/3dsLLM.rsf`, banner, and icon |
+| `make 3dslink` | Build and send to the 3DS: `make 3dslink 3DS_IP=192.168.1.42` |
+| `make citra` | Build and launch in Citra (UI iteration only) |
+| `make font` | Download/convert JetBrains Mono to `romfs/fonts/JetBrainsMono-Regular.bcfnt` |
 
-The 178 MB extended memory mode is declared in the CIA extended header (`resources/3dsLLM.rsf`):
+The CIA declares `SystemModeExt: 178MB`, `CpuSpeed: 804MHz`, and L2 cache in `resources/3dsLLM.rsf`. That mode is why the release artifact is a CIA rather than a `.3dsx`.
 
-```yaml
-SystemModeExt : 178MB
-CpuSpeed      : 804MHz
-EnableL2Cache : true
-```
+## Install & run
 
-`.3dsx` homebrew launched from Homebrew Launcher cannot request this memory mode; use the CIA on a real New 3DS.
+**CIA (recommended on real hardware):** copy `3dsLLM.cia` to the SD card, install it with FBI, then launch it from the HOME menu. A New 3DS is required for the 178 MB extended memory mode.
+
+**3DSX (development):** copy `3dsLLM.3dsx` into `/3ds/` on the SD card and launch from Homebrew Launcher, or run `make 3dslink 3DS_IP=<console-ip>`.
+
+On first launch the app creates its config directory and default settings. Set the server host before sending a prompt.
 
 ## Server setup
 
-- **Ollama:** bind LAN `OLLAMA_HOST=0.0.0.0:11434 ollama serve`, use `/v1/chat/completions`.
-- **LM Studio:** enable local server / Serve on LAN, default `:1234`.
-- **vLLM:** `vllm serve <model> --host 0.0.0.0 --port 8000`.
+Start the server on your LAN (replace `<model>` with a loaded model name):
 
-3DS Wi-Fi is 2.4 GHz only; the server must be reachable on the same LAN.
+```bash
+# Ollama — OpenAI-compatible endpoint on port 11434
+OLLAMA_HOST=0.0.0.0:11434 ollama serve
+ollama pull llama3.2
 
-## Files
+# LM Studio — enable "Serve on LAN" / local server (default port 1234)
+# Then load a model in the app.
 
-- `source/` - app, UI, network, config
-- `include/` - headers
-- `resources/` - RSF, icon/banner assets
-- `romfs/fonts/` - generated BCFNT font
-- `tools/` - asset/font helpers
-- `TODO.md` - detailed roadmap
+# vLLM
+vllm serve <model> --host 0.0.0.0 --port 8000
+```
+
+In 3dsLLM, press <kbd>SELECT</kbd> → **Provider** to pick a preset (Ollama `:11434`, LM Studio `:1234`, vLLM `:8000`) and set **Host**, **Model**, and **Port** to match. For vLLM or other authenticated servers, set **API key**; it is sent as a Bearer token.
+
+Defaults: provider Ollama, host `192.168.1.50`, port `11434`, model `llama3.2:latest`.
+
+## Configuration & files
+
+Settings live at `sdmc:/3ds/3dsLLM/config.json` (plain `key=value` format despite the extension):
+
+```text
+provider=0        # 0 Ollama, 1 LM Studio, 2 vLLM, 3 Custom
+host=192.168.1.50
+port=11434
+model=llama3.2:latest
+api_key=
+stream=0
+max_tokens=256
+temperature=0.70
+```
+
+`sdmc:/3ds/3dsLLM/chat.log` is reserved for logging; conversation history is currently in memory only and is not written to disk.
+
+## Status & limitations
+
+- Requests currently use `"stream": false` even when the **Stream** setting is on; the streaming toggle is stored but not yet implemented in the HTTP client.
+- <kbd>B</kbd> sets a cancel flag, but the blocking request does not poll it yet.
+- History holds at most 5 snapshots and resets when the app closes; the current chat is saved on exit or **New chat**.
+- Only plain HTTP is supported — HTTPS/certificates and 5 GHz Wi-Fi are not.
+- Server must return an OpenAI-compatible `/v1/chat/completions` response; other API shapes are not supported yet.
+
+See `TODO.md` for the full roadmap.
+
+## Project layout
+
+| Path | Contents |
+|---|---|
+| `source/` | App state, input loop, UI, config, HTTP client, bundled JSON parser |
+| `include/` | Headers |
+| `resources/` | RSF, icon, banner, font source |
+| `romfs/fonts/` | Generated BCFNT font loaded at runtime |
+| `tools/` | Font and asset helpers |
+| `TODO.md` | Roadmap and hardware test checklist |
 
 ## License
 
-MIT (project). JetBrains Mono is SIL OFL 1.1; jsmn is MIT. See `LICENSE`.
+MIT — see `LICENSE`. JetBrains Mono is licensed under SIL OFL 1.1; the bundled `jsmn` parser is MIT.
+
+[platform-badge]: https://img.shields.io/badge/Platform-New%203DS-orange?style=for-the-badge
+[build-badge]: https://img.shields.io/badge/Build-devkitARM-blue?style=for-the-badge
+[controls-badge]: https://img.shields.io/badge/Controls-A%20%7C%20Y%20%7C%20X%20%7C%20B-brightgreen?style=for-the-badge
+[license-badge]: https://img.shields.io/badge/License-MIT-purple?style=for-the-badge

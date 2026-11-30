@@ -20,7 +20,7 @@
 #define MAX_URL_LEN 256
 #define MAX_RESPONSE_LEN 8192
 #define MAX_SSE_LINE_LEN 2048
-#define SETTINGS_ITEM_COUNT 9
+#define SETTINGS_ITEM_COUNT 10
 #define HISTORY_COUNT 5
 
 typedef enum {
