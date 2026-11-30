@@ -1,6 +1,7 @@
 #include "net.h"
 
 #include <3ds.h>
+#include <malloc.h>
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
